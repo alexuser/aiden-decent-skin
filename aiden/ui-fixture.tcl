@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Headless registration/dispatch fixture. No hardware, settings or app source.
+# Headless DUI API fixture. No hardware or installed app source.
 # Recipe arithmetic is checked against the controller's pure normalizer.
 namespace eval ::fixture {
     variable pages {}
@@ -17,6 +17,9 @@ namespace eval ::fixture {
     variable scroll_calls {}
     variable regression_failures {}
     variable regression_cases 0
+    variable untagged 0
+    variable native_adds {}
+    variable recovery_text {}
     variable elements
     array set elements {}
 }
@@ -129,9 +132,13 @@ proc ::dui {section args} {
             set page [lindex $args 1]
             switch -- $action {
                 exists {return [expr {$page in $pages}]}
-                add {lappend pages $page; return $page}
+                add {
+                    if {$page in $pages} {error "Duplicate native page $page"}
+                    lappend pages $page
+                    return $page
+                }
                 current {return $current}
-                show {
+                show - load {
                     set current $page
                     dict for {id item_page} $item_pages {
                         set state hidden
@@ -148,9 +155,17 @@ proc ::dui {section args} {
             set type [lindex $args 0]
             if {$type eq {shape}} {set page [lindex $args 2]} else {set page [lindex $args 1]}
             if {$page ni $pages} {error "Unregistered page $page"}
+            if {$page eq {off}} {lappend ::fixture::native_adds $args}
+            if {$page eq {aiden_dependency_error} && $type eq {dtext}} {
+                set text_pos [lsearch -exact $args -text]
+                if {$text_pos >= 0} {lappend ::fixture::recovery_text [lindex $args [expr {$text_pos+1}]]}
+            }
             set pos [lsearch -exact $args -tags]
-            if {$pos<0} {error "Missing item tag $args"}
-            set tags [lindex $args [expr {$pos+1}]]
+            if {$pos<0} {
+                set tags [list fixture_untagged_[incr ::fixture::untagged]]
+            } else {
+                set tags [lindex $args [expr {$pos+1}]]
+            }
             set tag [lindex $tags 0]
             if {$type eq {dbutton}} {
                 # DUI always creates a -btn item, including transparent hits.
@@ -218,6 +233,8 @@ proc ::fixture::vector {name method args} {
     if {$method eq {index}} {return [lindex [dict get $vectors $name] end]}
     return {}
 }
+# Tests can source this file to reuse the DUI API fixture with the real bootstrap.
+if {![info exists ::fixture::library_only] || !$::fixture::library_only} {
 namespace eval ::aiden::app {}
 proc ::aiden::app::action {name args} {
     lappend ::fixture::actions [list $name {*}$args]
@@ -586,3 +603,5 @@ foreach destination {home native_alert} {
 ::aiden::ui::show home
 assert {$::fixture::regression_failures eq {}} "Interaction regressions: $::fixture::regression_failures"
 puts "PASS: 9 pages, $items_before native items, [dict size $::fixture::commands] controls; existing view checks plus $::fixture::regression_cases interrupted-search/gesture/mode cases and 10 repeated tap/drag cycles."
+
+}

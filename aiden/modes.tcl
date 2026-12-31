@@ -114,26 +114,26 @@ proc ::aiden::modes::_fields {mode} {
     switch -- $mode {
         flush {
             # Copied native calibration slider: de1_skin_settings.tcl:2308
-            # is 3..120 s. DSx2 adjust rounds the timer to integer seconds.
+            # is 3..120 s. Aiden uses integer seconds.
             lappend fields [_field flush_seconds Duration s 3 120 1 integer \
                 {Native flush timeout; selecting or editing flush does not start rinsing} \
-                {source/de1_skin_settings.tcl:2308; source/DSx2/code/procs_vars.tcl:2465; installed-core/de1_comms.tcl:1195}]
+                {de1_skin_settings.tcl:2308; de1_comms.tcl:1195}]
             lappend fields [_field flush_flow {Flow rate} mL/s 1 10 0.1 decimal \
                 {Native flush inlet flow target} \
-                {source/DSx2/code/procs_vars.tcl:2468-2472; installed-core/de1_comms.tcl:1188}]
+                {de1_comms.tcl:1188}]
         }
         steam {
             lappend fields [_field steam_timeout Duration s 1 255 1 integer \
                 {Native steam duration. Native zero means 255 s; this editor uses an explicit positive duration and does not enable the heater implicitly} \
-                {source/DSx2/code/save_and_load.tcl:48-53; installed-core/binary.tcl:198-203}]
+                {binary.tcl:198-203}]
             set flow [_field steam_flow {Flow rate} {0.01 mL/s} 40 250 10 integer \
                 {Native hundredths of mL/s; 80 means 0.8 mL/s. Proven calibration range is 0.4 to 2.5 mL/s} \
-                {source/de1_skin_settings.tcl:2409-2417; installed-core/vars.tcl:4027-4028; installed-core/de1_comms.tcl:1210} 0.01]
+                {de1_skin_settings.tcl:2409-2417; vars.tcl:4027-4028; de1_comms.tcl:1210} 0.01]
             dict set flow display_unit mL/s
             lappend fields $flow
             set heater [_field steam_temperature {Heater temperature} \u00b0C 134 170 1 integer \
                 {Steam heater setpoint, not measured milk temperature. Values below 135 C turn the heater off; native eco mode may substitute its own setpoint} \
-                {source/de1_skin_settings.tcl:2407; installed-core/binary.tcl:183-195}]
+                {de1_skin_settings.tcl:2407; binary.tcl:183-195}]
             if {[info exists ::de1(in_eco_steam_mode)] && $::de1(in_eco_steam_mode) eq "1"} {
                 dict set heater available 0
                 dict set heater reason {Native eco steam mode substitutes its own heater temperature}
@@ -141,16 +141,16 @@ proc ::aiden::modes::_fields {mode} {
             lappend fields $heater
             lappend fields [_field steam_disabled {Heater disabled} {} 0 1 1 boolean \
                 {Explicit native steam heater disable flag; duration edits preserve this flag} \
-                {source/DSx2/code/procs_vars.tcl:1579-1588; installed-core/binary.tcl:188-195}]
+                {binary.tcl:188-195}]
         }
         water {
             lappend fields [_field water_temperature Temperature \u00b0C 20 110 1 integer \
                 {Native hot-water setpoint in Celsius, independent of display-unit preferences} \
-                {source/DSx2/code/procs_vars.tcl:2492-2496; installed-core/binary.tcl:205}]
+                {binary.tcl:205}]
             set amount [_amount]
             set field [_field water_volume Amount [dict get $amount unit] 10 250 1 integer \
                 [dict get $amount semantics] \
-                {source/DSx2/code/procs_vars.tcl:2498-2502; installed-core/binary.tcl:207-214; installed-core/device_scale.tcl:1351-1355}]
+                {binary.tcl:207-214; device_scale.tcl:1351-1355}]
             if {![dict get $amount available]} {
                 dict set field available 0
                 dict set field reason [dict get $amount reason]
@@ -158,7 +158,7 @@ proc ::aiden::modes::_fields {mode} {
             lappend fields $field
             set field [_field hotwater_flow {Flow rate} mL/s 1 10 0.1 decimal \
                 {Native hot-water inlet flow target; requires its dedicated settings setter} \
-                {source/DSx2/code/procs_vars.tcl:2487-2490; installed-core/de1_comms.tcl:1169}]
+                {de1_comms.tcl:1169}]
             if {[info commands ::set_hotwater_flow_rate] eq {}} {
                 dict set field available 0
                 dict set field reason {Native hot-water flow settings setter is unavailable}
@@ -168,7 +168,7 @@ proc ::aiden::modes::_fields {mode} {
             # source. U8P0 proves the byte range; require a positive safety cap.
             lappend fields [_field water_time_max {Safety time limit} s 1 255 1 integer \
                 {Native maximum hot-water duration; positive whole seconds within the installed unsigned-byte encoding} \
-                {installed-core/vars.tcl:1389; installed-core/binary.tcl:217,452-456}]
+                {vars.tcl:1389; binary.tcl:217,452-456}]
         }
     }
     return $fields

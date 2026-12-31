@@ -741,6 +741,51 @@ namespace eval ::transport_fixture {
     }
 }
 
+source [file join [file dirname [info script]] .. app.tcl]
+namespace eval ::aiden::ui {
+    proc show {page} {
+        if {$::core_fixture::fail_action eq "screen"} {error {screen unavailable}}
+        set ::de1(current_context) [set ::core_fixture::page $page]
+    }
+}
+test instruction-stop-1 {An explicit group-head Stop restores observation and unlocks navigation only after proof} -setup {
+    ::transport_fixture::setup
+    ::aiden::core::command start espresso
+    set ::de1(current_context) [set ::core_fixture::page ghc_espresso]
+    ::aiden::core::set_transport_visible 0
+} -body {
+    ::aiden::app::dispatch_operation stop
+    set blocked [catch {::aiden::core::route original}]
+    ::transport_fixture::packet w \x02
+    ::transport_fixture::packet r \x02\x00
+    set pending [dict get [::aiden::core::snapshot] pending]
+    list $blocked $pending [dict get [::aiden::core::route original] page] $::core_fixture::calls
+} -cleanup {::transport_fixture::cleanup} -result {1 {} off {start_espresso start_idle {navigation off}}}
+
+test explicit-retry-1 {Only a new user request retries an unconfirmed Stop} -setup {
+    ::transport_fixture::setup
+    ::aiden::core::command start espresso
+    ::aiden::core::command stop
+} -body {
+    set early [dict get [::aiden::core::snapshot] stop_retry]
+    dict incr ::aiden::core::pending_request retry_at -3000
+    set ready [dict get [::aiden::core::snapshot] stop_retry]
+    set before $::core_fixture::calls
+    ::aiden::core::command stop
+    list $early $ready $before $::core_fixture::calls [dict get [::aiden::core::snapshot] stop_retry]
+} -cleanup {::transport_fixture::cleanup} -result {0 1 {start_espresso start_idle} {start_espresso start_idle start_idle} 0}
+
+test instruction-stop-2 {A broken screen cannot block Stop or invent confirmation} -setup {
+    ::transport_fixture::setup
+    ::aiden::core::command start espresso
+    set ::de1(current_context) [set ::core_fixture::page ghc_steam]
+    ::aiden::core::set_transport_visible 0
+    set ::core_fixture::fail_action screen
+} -body {
+    ::aiden::app::dispatch_operation stop
+    list [dict get [::aiden::core::snapshot] pending] $::core_fixture::calls
+} -cleanup {::transport_fixture::cleanup} -result {stop {start_espresso start_idle}}
+
 test visible-hooks-1 {Hide removes only our traces. Resume installs one of each.} -setup {
     ::transport_fixture::setup
     proc ::unrelated {args} {}

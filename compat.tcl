@@ -28,14 +28,21 @@ proc ::aiden::distribution::load {root} {
 
     # Provide the core's ordinary state destinations without another skin.
     # Warning, maintenance, settings and group head pages belong to de1app.
-    dui page add off -namespace false -bg_color #10382e -bg_img {}
-    dui add dtext off 1280 560 -anchor center -font_size 30 -fill #ffffff -text {Decent Espresso}
-    dui add dbutton off 810 760 -bwidth 940 -bheight 170 -shape round_outline \
-        -fill #ffffff -outline #ffffff -label_fill #10382e -label {Return to Aiden} \
-        -command {::aiden::app::action home}
-    dui add dbutton off 810 1030 -bwidth 940 -bheight 170 -shape round_outline \
-        -fill #ffffff -outline #ffffff -label_fill #10382e -label {Choose a skin} \
-        -command ::aiden::distribution::choose_skin
+    if {![dui page exists off]} {
+        dui page add off -namespace false -bg_color #10382e -bg_img {}
+        dui add dtext off 1280 560 -anchor center -font_size 30 -fill #ffffff -text {Decent Espresso}
+        dui add dbutton off 810 760 -bwidth 940 -bheight 170 -shape round_outline \
+            -fill #ffffff -outline #ffffff -label_fill #10382e -label {Return to Aiden} \
+            -command {::aiden::app::action home}
+        dui add dbutton off 810 1030 -bwidth 940 -bheight 170 -shape round_outline \
+            -fill #ffffff -outline #ffffff -label_fill #10382e -label {Choose a skin} \
+            -command ::aiden::distribution::choose_skin
+    } else {
+        # Keep native controls and add only a bounded return target.
+        dui add dbutton off 1800 12 -bwidth 250 -bheight 85 -shape round_outline \
+            -fill #10382e -outline #ffffff -label_fill #ffffff -label Aiden \
+            -tags aiden_native_return -command {::aiden::app::action home}
+    }
     foreach page {espresso steam water hotwaterrinse steamrinse} {
         if {[dui page exists $page]} {continue}
         dui page add $page -namespace false -bg_color #10382e -bg_img {}
@@ -110,7 +117,7 @@ proc ::aiden::distribution::failure {root error options} {
             -font_size 28 -fill #222222 -text {Aiden could not activate}
         dui add dtext aiden_dependency_error 1280 650 -anchor center -width 2100 \
             -font_size 18 -fill #222222 \
-            -text {Required Aiden files are missing or incompatible. Choose another skin or reinstall a compatible Aiden release. Details are in Aiden's startup log.}
+            -text {Aiden could not start. Choose another skin or reinstall missing files. If recipe-state.tcl or workflow-state.tcl is damaged, back up the file in Aiden's data folder before repair.}
         dui add dbutton aiden_dependency_error 700 1050 -bwidth 1100 -bheight 160 \
             -shape round_outline -fill #10382e -outline #10382e -label_fill #ffffff \
             -label {Choose another skin} -command ::aiden::distribution::choose_skin

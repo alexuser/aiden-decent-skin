@@ -4,13 +4,8 @@ package require tcltest 2
 namespace import ::tcltest::*
 set root [file normalize [file join [file dirname [info script]] ..]]
 
-# Reuse the supported headless adapter, stopping before its app/test bodies.
-set fd [open [file join $root ui-fixture.tcl] r]
-set source [read $fd]
-close $fd
-set marker [string first {namespace eval ::aiden::app {}} $source]
-if {$marker < 0} {error {Headless fixture adapter boundary changed}}
-eval [string range $source 0 [expr {$marker-1}]]
+namespace eval ::fixture {variable library_only 1}
+source [file join $root ui-fixture.tcl]
 namespace eval ::layout {
     variable width 1920
     variable height 1200
@@ -193,7 +188,7 @@ foreach {width height} {1920 1200 1280 800} {
             [::fixture::state aiden_home aiden_profile_hit]]
         ::fixture::tap aiden_home aiden_stop_hit
         list $before $after $::fixture::actions
-    } -result {{normal hidden} {hidden normal hidden} {primary primary}}
+    } -result {{normal hidden} {hidden normal hidden} {primary stop}}
 }
 
 cleanupTests

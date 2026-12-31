@@ -356,7 +356,7 @@ proc ::aiden::ui::mount_home {} {
     hit $page aiden_start_hit 2192 1182 270 270 [list ::aiden::ui::dispatch primary] aiden_start
     panel $page aiden_stop_surface 2192 1182 2462 1452 stop 48 aiden_stop
     icon $page aiden_stop_icon 2327 1317 stop 112 white aiden_stop
-    hit $page aiden_stop_hit 2192 1182 270 270 [list ::aiden::ui::dispatch primary] aiden_stop
+    hit $page aiden_stop_hit 2192 1182 270 270 [list ::aiden::ui::dispatch stop] aiden_stop
     label $page aiden_primary_name 2194 1472 primary_name 15 muted 278 regular aiden_primary_label
     label $page aiden_operation_note 88 1468 note 19 soft 1960
     icon $page aiden_workflow_icon 2327 1536 espresso 40 soft
@@ -399,7 +399,7 @@ proc ::aiden::ui::mount_recipe {} {
     variable widgets
     variable palette
     set page aiden_recipe
-    sheet $page Recipe {Adjust the next shots. Your saved profile stays unchanged.}
+    sheet $page Recipe {Your saved profile stays unchanged. Connect and wait for Ready to apply edits.}
     set i 0
     foreach {field title unit} {dose Dose g yield Yield g temperature Temperature °C} {
         set x [expr {1035+$i*451}]
@@ -447,7 +447,7 @@ proc ::aiden::ui::mount_profiles {} {
     variable widgets
     variable palette
     set page aiden_profiles
-    sheet $page Profiles {Browse freely. Only Use profile changes the recipe.} 1
+    sheet $page Profiles {Browse anytime. To use a profile, connect and wait for Ready.} 1
     panel $page aiden_search_box 380 385 1395 483 inset 22
     set widgets(search) [dui add entry $page 410 400 -tags aiden_search -canvas_width 925 -canvas_height 68 -font [font 23] \
         -textvariable ::aiden::ui::query -trim 0 -editor_page 0 -background $palette(inset) -foreground $palette(text) \

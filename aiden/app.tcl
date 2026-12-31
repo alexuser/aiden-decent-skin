@@ -91,7 +91,7 @@ proc ::aiden::app::boot {} {
         ::aiden::ui::show aiden_home
         visibility_changed
         set fd [open [file join $::aiden::root boot-ok.txt] w]
-        puts $fd {Aiden 0.1.0 native UI mounted; hardware commands require explicit user actions.}
+        puts $fd {Aiden native UI mounted; hardware commands require explicit user actions.}
         close $fd
         if {[info exists ::aiden::standalone] && $::aiden::standalone &&
                 [namespace which -command ::aiden::distribution::boot_success] ne {}} {
@@ -293,6 +293,18 @@ proc ::aiden::app::route {target} {
 }
 
 proc ::aiden::app::dispatch_operation {intent args} {
+    # The native group-head instruction can show our explicit Stop while
+    # polling and transport observation are suspended. Return to the
+    # operating screen to observe the write and fresh Idle read. A UI or
+    # observer failure must never prevent dispatch or cause a second Stop.
+    if {$intent eq "stop"} {
+        catch {
+            if {[::dui page current] in {ghc_espresso ghc_steam ghc_hotwater ghc_flush espresso steam water hotwaterrinse steamrinse}} {
+                ::aiden::ui::show aiden_home
+                if {[visible]} {::aiden::core::set_transport_visible 1}
+            }
+        }
+    }
     if {[catch {::aiden::core::command $intent {*}$args} problem options]} {
         set observed [::aiden::core::snapshot]
         # Empty transport state proves the core guard rejected before dispatch.

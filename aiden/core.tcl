@@ -382,6 +382,10 @@ proc ::aiden::core::snapshot {} {
     dict set s stop_reconciliation_verified [expr {[_transport_hooks_available] &&
         [dict exists $hook_flags ::userdata_append] && [dict exists $hook_flags ::de1_comm] &&
         [dict exists $hook_flags ::de1_ble_handler]}]
+    # Eligibility only. Never send a command from a poll or a timer.
+    dict set s stop_retry [expr {$connected && $native ni {Sleep GoingToSleep} &&
+        [dict get $s pending] eq "stop" && [dict exists $pending_request retry_at] &&
+        [clock clicks -milliseconds] >= [dict get $pending_request retry_at]}]
     dict set s stop_verification [_stop_verification]
     dict set s request_reconciliation $request_reconciliation
     if {$connected && $last_state_event ne {} && \
@@ -897,6 +901,7 @@ proc ::aiden::core::command {action args} {
         set request_reconciliation {}
     }
     if {$action eq "stop"} {
+        dict set pending_request retry_at [expr {[clock clicks -milliseconds] + 2000}]
         variable observed_operation
         if {$observed_operation ne {} && ![dict get $observed_operation flow_ended]} {
             dict set observed_operation manual_stop_requested 1

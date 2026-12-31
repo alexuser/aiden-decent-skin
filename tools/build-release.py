@@ -18,8 +18,12 @@ for icon in icons:
     source = ROOT / "assets/icons" / icon["file"]
     if hashlib.sha256(source.read_bytes()).hexdigest() != icon["sha256"]:
         raise SystemExit("Icon source changed; review and update provenance first")
+chooser = json.loads((ROOT / "docs/attribution-inventory.json").read_text())["chooser"]["files"]
 for resolution in ("1280x800", "1920x1200", "2560x1600"):
-    files.append(ROOT / resolution / "icon.jpg")
+    thumbnail = ROOT / resolution / "icon.jpg"
+    if hashlib.sha256(thumbnail.read_bytes()).hexdigest() != chooser[f"{resolution}/icon.jpg"]:
+        raise SystemExit("Chooser image changed. Review privacy and update provenance first.")
+    files.append(thumbnail)
     for icon in icons:
         for tone in ("soft", "mint", "white", "dark"):
             for size in (40, 56, 72, 112):

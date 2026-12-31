@@ -38,3 +38,12 @@ connection. This preview does not guarantee that the machine stays asleep at
 launch. Before using machine actions, complete the attended checks in
 [validation](validation.md). An application update needs separate compatibility
 and data-preservation checks.
+
+## Upgrade from alpha.1
+
+Back up the old `skins/Aiden/aiden/` folder privately before an update.
+Alpha.2 does not migrate `recipe-state.tcl`, `workflow-state.tcl` or
+`reduce-motion`. Favorites, recent profiles and workflow preferences start
+fresh unless the new data folder already has state. If state fails to load,
+back up the affected file in `[data_directory]/Aiden` before repair.
+Restore a known compatible copy with de1app closed.

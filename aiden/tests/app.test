@@ -185,6 +185,18 @@ test pending-stop-repeat-1 {Repeated Stop taps do not replay a pending physical 
     list $::fixture::calls [dict get $::fixture::rendered phase] \
         [dict get $::fixture::rendered primary_enabled]
 } -result {{{command start espresso} {command stop}} stop-requested 0}
+test pending-stop-retry-1 {After the delay only another explicit Stop resends the command} -body {
+    reset_fixture
+    ::aiden::app::action primary
+    dict set ::fixture::state pending start
+    ::aiden::app::action stop
+    dict set ::fixture::state pending stop
+    dict set ::fixture::state stop_retry 1
+    ::aiden::app::tick
+    set before $::fixture::calls
+    ::aiden::app::action primary
+    list $before $::fixture::calls
+} -result {{{command start espresso} {command stop}} {{command start espresso} {command stop} {command stop}}}
 test pending-stop-navigation-1 {Rejected native navigation preserves pending Stop and presentation ownership} -body {
     reset_fixture
     ::aiden::app::action primary

@@ -209,6 +209,14 @@
       "browser caches and virtual environments"
     ]
   },
+  "chooser": {
+    "source": "2026-12-31 Samsung SM-X218U, isolated nightly 1.46.1.329, Aiden Profiles with bundled examples only. Approved chooser thumbnails only. No raw capture.",
+    "files": {
+      "1280x800/icon.jpg": "83d1aff83876165e1a9add0481d6bd260c9ca824282146761c7efce6597aaf9c",
+      "1920x1200/icon.jpg": "c7dd4c3ac2ceaee0228f2a867a79d910a139a0ef0fea10dc04c8d0581cae0cf3",
+      "2560x1600/icon.jpg": "a8bc97b01eb47d09d6cf01f1f4227e10a5d6495301423a79f605b14d5e887fd8"
+    }
+  },
   "remaining_gates": [
     "attended live flow/Stop/scale/GHC/handoff/history validation",
     "recipient-data-preserving installation/removal tests",

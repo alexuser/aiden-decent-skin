@@ -342,7 +342,7 @@ proc ::aiden::lifecycle::request {action {details {}}} {
         stop {
             if {![_possible_active]} {return [_reply 0 stop {No operation may be active}]}
             set current [dict get $data current]
-            if {[dict get $current stop_requested]} {return [_reply 0 stop {Stop is already requested}]}
+            if {[dict get $current stop_requested] && ![_get [dict get $data machine] stop_retry 0]} {return [_reply 0 stop {Stop is already requested}]}
             dict set current stop_requested 1
             dict set current manual_stop_requested 1
             dict set current auto_cancelled 1
@@ -748,7 +748,7 @@ proc ::aiden::lifecycle::presentation {} {
             if {[_start_allowed]} {set primary start; set enabled 1}
         }
         start-requested - active - stop-requested - unknown-or-blocked {
-            if {$possible} {set primary stop; set enabled [expr {![dict get $current stop_requested]}]}
+            if {$possible} {set primary stop; set enabled [expr {![dict get $current stop_requested] || [_get $machine stop_retry 0]}]}
         }
         result {set primary continue; set enabled 1}
     }
@@ -762,7 +762,10 @@ proc ::aiden::lifecycle::presentation {} {
             set status [dict get $mode_names $mode]
             if {![dict get $current flow_confirmed]} {set status {Waiting for flow}}
         }
-        stop-requested {set status {Stop requested}}
+        stop-requested {
+            set status {Stop requested}
+            if {[_get $machine stop_retry 0]} {set status {Stop unconfirmed. Tap Stop to retry.}}
+        }
         flow-ended {set status {Flow ended}}
         settling {set status {Settling weight}}
         result {set status {Result finalized}}
