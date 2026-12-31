@@ -46,6 +46,19 @@ test source-1 {Sourcing the lifecycle needs no Tk and dispatches nothing} -body 
     list [package provide Tk] $::lifecycle_fixture::hardware_calls
 } -result {{} {}}
 
+test history-window-1 {Bound the session graph cache without changing the latest result} -body {
+    ::lifecycle_fixture::ready espresso
+    for {set i 1} {$i <= 23} {incr i} {
+        set op [list operation_id espresso:$i]
+        ::lifecycle_fixture::active $op
+        ::lifecycle_fixture::finalized [concat $op [list result_id espresso:$i]]
+        ::aiden::lifecycle::continue
+        ::aiden::lifecycle::ingest [::lifecycle_fixture::snapshot]
+    }
+    set shots [::aiden::lifecycle::history]
+    list [llength $shots] [dict get [lindex $shots 0] native_result_id] [dict get [lindex $shots end] native_result_id] [dict size [::lifecycle_fixture::value history_status]]
+} -result {20 espresso:23 espresso:4 20}
+
 test reset-1 {Unverified initial state never invents zero telemetry or readiness} -body {
     set p [::aiden::lifecycle::reset]
     list [dict get $p phase] [dict get $p primary_action] [dict get $p primary_enabled] \

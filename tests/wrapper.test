@@ -65,6 +65,7 @@ lappend ::fixture_loads native
 proc ::backup_settings {} {lappend ::navigation_calls backup}
 proc ::fill_skin_listbox {} {lappend ::navigation_calls skins}
 proc ::profile_vars {} {return {}}
+namespace eval ::de1::event::apply {proc after_flow_complete_is_pending {} {return 0}}
 proc ::page_change_due_to_de1_state_change {state} {lappend ::navigation_calls [list native_state $state]}
 }
         write [file join $app skins DSx2 skin.tcl] {error {Sibling skin was executed}}
@@ -111,10 +112,19 @@ proc ::page_change_due_to_de1_state_change {state} {lappend ::navigation_calls [
         $probe eval [list source [file join $source_root aiden ui-fixture.tcl]]
         $probe eval {
             set ::fixture::pages {saver ghc_espresso ghc_steam ghc_flush ghc_hotwater}
-            if {$::native_off} {
-                lappend ::fixture::pages off
-                ::fixture::register off native_control
-                dict set ::fixture::commands off,native_control {lappend ::navigation_calls native_control}
+            switch -- $::native_off {
+                1 {
+                    dui page add off
+                    ::fixture::register off native_control
+                    dict set ::fixture::commands off,native_control {lappend ::navigation_calls native_control}
+                }
+                legacy {
+                    set ::fixture::pages {saver}
+                    foreach page {off espresso steam water hotwaterrinse ghc_espresso ghc_steam ghc_flush ghc_hotwater} {
+                        ::fixture::register $page native_control
+                    }
+                    dict set ::fixture::canvas_tags steamrinse 98765
+                }
             }
         }
         return $fixture_skin
@@ -302,6 +312,131 @@ test wrapper-integration-1 {Real bootstrap keeps native off controls and an Aide
     }
     set result ok
 } -cleanup {::wrapper_fixture::cleanup} -result ok
+
+test wrapper-visibility-1 {DUI navigation automatically pauses and resumes a single poll and transport observer set} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real]
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval {
+        set ::android 1
+        package provide de1_comms 1.1
+        package provide de1_bluetooth 1.1
+        foreach command {::userdata_append ::de1_comm ::de1_ble_handler} {
+            proc $command {args} {}
+        }
+        proc ::visibility_receipt {} {
+            set timers 0
+            foreach id [after info] {
+                if {[lindex [after info $id] 0] eq {::aiden::app::tick}} {incr timers}
+            }
+            set receipt [list $timers]
+            foreach command {::userdata_append ::de1_comm ::de1_ble_handler} {
+                lappend receipt [llength [trace info execution $command]]
+            }
+            return $receipt
+        }
+    }
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    $p eval {
+        update idletasks
+        set receipt [list [dui page current] [::visibility_receipt]]
+        foreach native_page {off ghc_espresso espresso} {
+            dui page load $native_page
+            update idletasks
+            lappend receipt [dui page current] [::visibility_receipt]
+            dui page show aiden_home
+            update idletasks
+            lappend receipt [dui page current] [::visibility_receipt]
+        }
+        set receipt
+    }
+} -cleanup {::wrapper_fixture::cleanup} -result {aiden_home {1 1 1 1} off {0 0 0 0} aiden_home {1 1 1 1} ghc_espresso {0 0 0 0} aiden_home {1 1 1 1} espresso {0 0 0 0} aiden_home {1 1 1 1}}
+
+test wrapper-legacy-pages-1 {Loader and GHC overlays preserve native pages without DUI background markers} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real legacy]
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    $p eval {
+        update idletasks
+        set overwritten {}
+        foreach page {off espresso steam water hotwaterrinse steamrinse ghc_espresso ghc_steam ghc_flush ghc_hotwater} {
+            if {[dui page exists $page]} {lappend overwritten $page}
+        }
+        set overlays {}
+        foreach page {ghc_espresso ghc_steam ghc_flush ghc_hotwater} {
+            if {[dict exists $::fixture::commands $page,aiden_pending_stop_hit]} {lappend overlays $page}
+        }
+        dui page load off
+        set returned [::fixture::tap off aiden_native_return]
+        list [dict get $::aiden::distribution::status status] $overwritten $overlays \
+            [llength $::fixture::native_adds] [llength [dui page items espresso]] \
+            $returned [dui page current] $::physical_calls
+    }
+} -cleanup {::wrapper_fixture::cleanup} -result {loaded {} {ghc_espresso ghc_steam ghc_flush ghc_hotwater} 1 1 1 aiden_home {}}
+
+test wrapper-recovery-broken-core-1 {A syntax error in core leaves recovery navigation and native warnings available} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real]
+    ::wrapper_fixture::write [file join $fixture_skin aiden core.tcl] "proc ::broken \{\n"
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    $p eval {
+        update idletasks
+        set recovery_page [dui page current]
+        set warnings 0
+        if {[llength [info commands ::skins_page_change_due_to_de1_state_change]]} {
+            ::skins_page_change_due_to_de1_state_change WaterLevels
+            set warnings [expr {{native_state WaterLevels} in $::navigation_calls}]
+        }
+        set chose 0
+        dict for {key command} $::fixture::commands {
+            if {$command eq {::aiden::distribution::choose_skin}} {
+                lassign [split $key ,] page tag
+                if {$page eq {aiden_dependency_error}} {set chose [::fixture::tap $page $tag]}
+            }
+        }
+        list [dict get $::aiden::distribution::status status] $recovery_page \
+            [expr {[info exists ::nextpage(machine:off)] && $::nextpage(machine:off) eq {aiden_dependency_error}}] \
+            $warnings $chose [dui page current] $::physical_calls
+    }
+} -cleanup {::wrapper_fixture::cleanup} -result {blocked aiden_dependency_error 1 1 1 tabletstyles {}}
+
+test wrapper-recovery-missing-native-api-1 {A missing native finalization query blocks startup and names the API in the log} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real]
+    ::wrapper_fixture::write [file join $::wrapper_fixture::app skins default standard_includes.tcl] {
+        lappend ::fixture_loads native
+    }
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    set observations [$p eval {
+        update idletasks
+        list [dict get $::aiden::distribution::status status] [dui page current] $::physical_calls
+    }]
+    set log_file [file join $::wrapper_fixture::data Aiden startup-error.txt]
+    lappend observations [string match {*::de1::event::apply::after_flow_complete_is_pending*} \
+        [::wrapper_fixture::read_file $log_file]]
+} -cleanup {::wrapper_fixture::cleanup} -result {blocked aiden_dependency_error {} 1}
+
+test wrapper-recovery-missing-profiles-1 {A missing native profiles folder does not ask users to move private recipe state} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real]
+    file delete [file join $::wrapper_fixture::data profiles]
+    set state_file [file join $::wrapper_fixture::data Aiden recipe-state.tcl]
+    set saved_state {version 1 favorites gentle recent {} working {}}
+    ::wrapper_fixture::write $state_file $saved_state
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    set observations [$p eval {
+        update idletasks
+        set message [join $::fixture::recovery_text { }]
+        list [dict get $::aiden::distribution::status status] [dui page current] \
+            [string match {*profile directory*} $::aiden::distribution::problem] \
+            [string match {*recipe-state.tcl*} $message] [string match {*Move that file*} $message] $::physical_calls
+    }]
+    lappend observations [expr {[::wrapper_fixture::read_file $state_file] eq $saved_state}]
+} -cleanup {::wrapper_fixture::cleanup} -result {blocked aiden_dependency_error 1 0 0 {} 1}
 
 test wrapper-recovery-no-data-1 {Recovery makes no log promise when data storage is unavailable} -setup {
     set fixture_skin [::wrapper_fixture::setup]

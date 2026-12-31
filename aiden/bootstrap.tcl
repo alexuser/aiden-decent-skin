@@ -5,6 +5,7 @@ namespace eval ::aiden {
     variable code [file dirname [info script]]
 }
 foreach aiden_module {core lifecycle recipe modes ui app} {
+    if {$aiden_module eq "core" && [namespace which -command ::aiden::core::native_page_exists] ne {}} {continue}
     source [file join $::aiden::code $aiden_module.tcl]
 }
 unset aiden_module

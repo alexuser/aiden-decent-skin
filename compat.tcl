@@ -13,6 +13,13 @@ proc ::aiden::distribution::state_root {} {
     return [file join $base Aiden]
 }
 
+proc ::aiden::distribution::has_page {page} {
+    if {[namespace which -command ::aiden::core::native_page_exists] ne {}} {
+        return [::aiden::core::native_page_exists $page]
+    }
+    return [dui page exists $page]
+}
+
 proc ::aiden::distribution::load {root} {
     variable skin_root
     variable active
@@ -26,9 +33,17 @@ proc ::aiden::distribution::load {root} {
     uplevel #0 [list source [file join [homedir] skins default standard_includes.tcl]]
     set native_includes_loaded 1
 
+    # Without this read, neither preparation nor safe navigation is verifiable.
+    set pending_api ::de1::event::apply::after_flow_complete_is_pending
+    if {[catch {$pending_api} pending] || ![string is boolean -strict $pending]} {
+        error "Cannot read $pending_api"
+    }
+
+    # The core can recognize legacy pages that have items but no DUI marker.
+    uplevel #0 [list source [file join $root aiden core.tcl]]
     # Provide the core's ordinary state destinations without another skin.
     # Warning, maintenance, settings and group head pages belong to de1app.
-    if {![dui page exists off]} {
+    if {![has_page off]} {
         dui page add off -namespace false -bg_color #10382e -bg_img {}
         dui add dtext off 1280 560 -anchor center -font_size 30 -fill #ffffff -text {Decent Espresso}
         dui add dbutton off 810 760 -bwidth 940 -bheight 170 -shape round_outline \
@@ -44,7 +59,7 @@ proc ::aiden::distribution::load {root} {
             -tags aiden_native_return -command {::aiden::app::action home}
     }
     foreach page {espresso steam water hotwaterrinse steamrinse} {
-        if {[dui page exists $page]} {continue}
+        if {[has_page $page]} {continue}
         dui page add $page -namespace false -bg_color #10382e -bg_img {}
         dui add dbutton $page 0 0 -bwidth 2560 -bheight 1600 -label Stop \
             -fill #9c302c -label_fill #ffffff -command {::aiden::app::action stop}
@@ -116,7 +131,11 @@ proc ::aiden::distribution::failure {root error options} {
         dui add dtext aiden_dependency_error 1280 350 -anchor center -width 2100 \
             -font_size 28 -fill #222222 -text {Aiden could not activate}
         set guidance {Aiden could not start. Choose another skin or reinstall missing files.}
-        if {[dict exists $options -aiden_state_file]} {
+        if {$error eq {Cannot read ::de1::event::apply::after_flow_complete_is_pending}} {
+            set guidance {This app cannot confirm flow completion. Choose another skin.}
+        } elseif {$error eq {A readable profile directory is required}} {
+            set guidance "Restore the profiles folder in [data_directory] and restart de1app."
+        } elseif {[dict exists $options -aiden_state_file]} {
             set path [dict get $options -aiden_state_file]
             set guidance "Close de1app and back up $path. Move that file out of the Aiden folder, then restart. Its saved preferences will reset."
         }
@@ -126,16 +145,6 @@ proc ::aiden::distribution::failure {root error options} {
         dui add dbutton aiden_dependency_error 700 1050 -bwidth 1100 -bheight 160 \
             -shape round_outline -fill #10382e -outline #10382e -label_fill #ffffff \
             -label {Choose another skin} -command ::aiden::distribution::choose_skin
-        # Native explicit Stop remains available when the inspected core matches.
-        if {[llength [info commands ::dui]] && \
-                [file readable [file join $skin_root aiden core.tcl]]} {
-            if {[namespace which -command ::aiden::core::command] eq {}} {
-                uplevel #0 [list source [file join $skin_root aiden core.tcl]]
-            }
-            dui add dbutton aiden_dependency_error 900 1260 -bwidth 700 -bheight 130 \
-                -shape round_outline -fill #10382e -outline #10382e -label_fill #ffffff \
-                -label {Stop} -command {catch {::aiden::core::command stop}}
-        }
         proc ::skins_page_change_due_to_de1_state_change {state} {
             # Preserve native faults/maintenance/refill routing.
             if {$state in {Idle Sleep GoingToSleep Espresso Steam HotWater HotWaterRinse}} {
@@ -147,6 +156,16 @@ proc ::aiden::distribution::failure {root error options} {
         # Normal app startup selects off; route it to the blocked recovery page.
         set ::nextpage(machine:off) aiden_dependency_error
         after idle ::aiden::distribution::show_failure
+        # Native explicit Stop remains available when the inspected core matches.
+        if {[llength [info commands ::dui]] && \
+                [file readable [file join $skin_root aiden core.tcl]]} {
+            if {[namespace which -command ::aiden::core::command] eq {}} {
+                uplevel #0 [list source [file join $skin_root aiden core.tcl]]
+            }
+            dui add dbutton aiden_dependency_error 900 1260 -bwidth 700 -bheight 130 \
+                -shape round_outline -fill #10382e -outline #10382e -label_fill #ffffff \
+                -label {Stop} -command {catch {::aiden::core::command stop}}
+        }
     }
     return $status
 }

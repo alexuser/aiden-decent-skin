@@ -46,7 +46,7 @@ namespace eval ::core_fixture {
         array set ::de1 {state 2 substate 0 device_handle 11 scale_device_handle 22 \
             current_context aiden_home scale_weight 0 head_temperature 92.7 \
             steam_heater_temperature 145 in_eco_steam_mode 0 final_espresso_weight 0 \
-            current_frame_number 0 app_autostop_triggered False}
+            current_frame_number 0 app_autostop_triggered False cmdstack {} wrote 0}
         array unset ::timers
         array set ::timers {espresso_start 0 espresso_stop 0}
         array set ::de1_num_state {0 Sleep 1 GoingToSleep 2 Idle 4 Espresso 5 Steam 6 HotWater 11 FatalError 15 HotWaterRinse}
@@ -344,6 +344,99 @@ test commands-7 {Native group-head start policy is retained and a request is nev
         [expr {[dict get $s start_instruction] ne {}}] [dict get $request requires_group_head] \
         [dict get [::aiden::core::snapshot] flow_confirmed] $::core_fixture::calls
 } -result {1 1 1 1 0 start_espresso}
+
+test pending-start-sleep-1 {Fresh Sleep ends a pending Start and permits explicit Wake or native routing} -setup {
+    ::core_fixture::setup
+    source [file join [file dirname [info script]] .. lifecycle.tcl]
+    ::aiden::lifecycle::reset
+    ::aiden::lifecycle::ingest [::aiden::core::snapshot]
+} -body {
+    ::aiden::lifecycle::request start
+    ::aiden::core::command start espresso
+    ::core_fixture::native_event GoingToSleep ready Idle ready 1001
+    set going [dict get [::aiden::core::snapshot] pending]
+    ::core_fixture::native_event Sleep ready GoingToSleep ready 1002
+    set asleep [::aiden::core::snapshot]
+    set presentation [::aiden::lifecycle::ingest $asleep]
+    set stop_refused [catch {::aiden::core::command stop}]
+    set destination [dict get [::aiden::core::route original] page]
+    ::aiden::core::command wake
+    list $going [dict get $asleep pending] [dict get $asleep request_outcome] \
+        [dict get $asleep flow_confirmed] [dict get $asleep result_finalized] \
+        [dict get $presentation primary_action] [dict get $presentation busy] \
+        $stop_refused $destination $::core_fixture::calls
+} -result {start {} not-started 0 0 wait 0 1 off {start_espresso {navigation off} start_idle}}
+
+test pending-start-sleep-2 {Unverified Sleep preserves the original request and guards} -body {
+    set observed {}
+    foreach reason {cached stale malformed delayed mismatch disconnected reconnected replaced-handle unknown-queue queued inflight} {
+        ::core_fixture::setup
+        ::aiden::core::command start espresso
+        set request [dict get [::aiden::core::snapshot] pending_request]
+        switch -- $reason {
+            cached {set ::de1(state) 0}
+            stale {::core_fixture::native_event Sleep ready Idle ready 1000}
+            malformed {
+                set ::de1(state) 0
+                ::aiden::core::observe_state [dict create this_state Sleep this_substate ready \
+                    previous_state GoingToSleep previous_substate ready event_time invalid]
+            }
+            delayed {
+                ::core_fixture::native_event Idle heating Idle ready 1002
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            mismatch {
+                ::aiden::core::observe_state [dict create this_state Sleep this_substate ready \
+                    previous_state GoingToSleep previous_substate ready event_time 1001]
+                set ::de1(state) 0
+            }
+            disconnected {
+                set ::de1(device_handle) 0
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            reconnected {
+                ::aiden::core::observe_disconnect
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            replaced-handle {
+                set ::de1(device_handle) 12
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            unknown-queue {
+                unset ::de1(cmdstack)
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            queued {
+                set ::de1(cmdstack) [list [list {start espresso} [list de1_comm write RequestedState \x04] 1]]
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            inflight {
+                set ::de1(wrote) 1
+                set ::de1(previouscmd) [list de1_comm write RequestedState \x04]
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+        }
+        lappend observed [list $reason [expr {[dict get [::aiden::core::snapshot] pending_request] eq $request}] \
+            [catch {::aiden::core::command stop}] [catch {::aiden::core::command wake}] \
+            [catch {::aiden::core::route original}] $::core_fixture::calls]
+    }
+    set observed
+} -result {{cached 1 1 1 1 start_espresso} {stale 1 1 1 1 start_espresso} {malformed 1 1 1 1 start_espresso} {delayed 1 1 1 1 start_espresso} {mismatch 1 1 1 1 start_espresso} {disconnected 1 1 1 1 start_espresso} {reconnected 1 1 1 1 start_espresso} {replaced-handle 1 1 1 1 start_espresso} {unknown-queue 1 1 1 1 start_espresso} {queued 1 1 1 1 start_espresso} {inflight 1 1 1 1 start_espresso}}
+
+test pending-start-sleep-3 {Sleep during native Start does not cancel before the native call returns} -setup {
+    ::core_fixture::setup
+    rename ::start_espresso ::core_fixture::saved_start_espresso
+    proc ::start_espresso {} {
+        ::core_fixture::saved_start_espresso
+        ::core_fixture::native_event Sleep ready Idle ready 1001
+    }
+} -body {
+    ::aiden::core::command start espresso
+    list [dict get [::aiden::core::snapshot] pending] $::core_fixture::calls
+} -cleanup {
+    rename ::start_espresso {}
+    rename ::core_fixture::saved_start_espresso ::start_espresso
+} -result {start start_espresso}
 
 test events-1 {Appending observers preserves native history listener and is idempotent} -setup {
     ::core_fixture::setup

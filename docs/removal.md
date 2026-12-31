@@ -4,9 +4,13 @@ These steps apply to a complete Aiden 0.1.0-alpha.2 package. Validate removal
 on the installed runtime before a stable release.
 
 When the machine is Idle and no operation is pending, open **Utilities → Skin
-chooser** in Aiden. Select **Choose a skin** on the native screen. Select the
-previous skin and follow the native Save/exit/restart sequence. Verify that it
-loads before removing Aiden code.
+chooser** in Aiden. This opens the `off` page. On the fallback page supplied by
+Aiden, select **Choose a skin**. If the installed app supplies the `off` page,
+follow the skin selection steps for that app build. The tablet test did not
+verify the full route from the installed `off` page to the selector.
+
+In the selector, choose the previous skin and follow the native Save/exit/restart
+sequence. Verify that the previous skin loads before removing Aiden code.
 
 Remove only `skins/Aiden/` files listed by the installed release manifest.
 Aiden user state is under `[data_directory]/Aiden`. Preserve it privately if

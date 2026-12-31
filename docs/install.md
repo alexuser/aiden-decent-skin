@@ -29,9 +29,9 @@ Select **Aiden** through the native skin selector. If it is hidden, turn off
 Selection uses the native application skin setting. No enabled marker is
 required.
 
-From Aiden, open **Utilities → Skin chooser**. This returns to the native
-screen. Select **Choose a skin** to open the native selector. This route does
-not depend on DSx2 saved setups. Aiden workflows remain available.
+From Aiden, open **Utilities → Skin chooser** to open the `off` page.
+Follow the skin selection steps for your installed build in
+[removal and rollback](removal.md).
 
 The native application connects before skin loading and may request Idle on
 connection. This preview does not guarantee that the machine stays asleep at

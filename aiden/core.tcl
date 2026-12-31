@@ -395,12 +395,18 @@ proc ::aiden::core::snapshot {} {
         dict set s idle_verified [expr {$native eq "Idle"}]
         dict set s operation_reconciled [expr {$native eq "Idle" && $pending_request eq {}}]
     }
-    if {$connected && $native eq "Idle" && $pending_request eq {} && $request_reconciliation ne {}} {
-        dict set s current_state_verified 1
-        dict set s idle_verified 1
-        dict set s operation_reconciled 1
-        dict set s request_action stop
-        dict set s request_outcome reconciled
+    if {$connected && $pending_request eq {} && $request_reconciliation ne {}} {
+        if {[dict get $request_reconciliation action] eq "start"} {
+            dict set s request_action start
+            dict set s request_outcome not-started
+            dict set s request_reason {Machine entered Sleep before Start was observed}
+        } elseif {$native eq "Idle"} {
+            dict set s current_state_verified 1
+            dict set s idle_verified 1
+            dict set s operation_reconciled 1
+            dict set s request_action stop
+            dict set s request_outcome reconciled
+        }
     }
     if {$completed_result ne {} && $id ne {} && [dict get $completed_result operation_id] eq $id} {
         dict set s final_result $completed_result
@@ -432,15 +438,48 @@ proc ::aiden::core::_begin_operation {native event} {
     set completed_result {}
 }
 
+proc ::aiden::core::_requested_state_write {command} {
+    return [expr {[namespace tail [lindex $command 0]] eq "de1_comm" &&
+        [lrange $command 1 2] eq {write RequestedState}}]
+}
+
+proc ::aiden::core::_state_write_queue_clear {} {
+    if {![info exists ::de1(cmdstack)] || ![string is boolean -strict [_read ::de1(wrote)]]} {return 0}
+    if {$::de1(wrote) && (![info exists ::de1(previouscmd)] ||
+        [_requested_state_write $::de1(previouscmd)])} {return 0}
+    foreach entry $::de1(cmdstack) {
+        if {[_requested_state_write [lindex $entry 1]]} {return 0}
+    }
+    return 1
+}
+
+proc ::aiden::core::_start_ends_at_sleep {event previous_event} {
+    variable pending_request
+    variable request_context
+    variable connection_epoch
+    set time [_number [dict get $event event_time]]
+    set substate [dict get $event this_substate]
+    return [expr {$request_context eq {} && $time ne {} &&
+        [dict exists $pending_request request_time] && $time > [dict get $pending_request request_time] &&
+        ($previous_event eq {} || $time >= [dict get $previous_event event_time]) &&
+        [dict get $pending_request connection_epoch] == $connection_epoch &&
+        [dict get [_connection device_handle] connected] &&
+        [dict get $pending_request device_handle] eq $::de1(device_handle) &&
+        [_native_state] eq "Sleep" && $substate eq [_native_substate] &&
+        $substate ne "unknown" && ![string match Error_* $substate] && [_state_write_queue_clear]}]
+}
+
 proc ::aiden::core::observe_state {event} {
     variable event_sequence
     variable last_state_event
     variable pending_request
     variable observed_operation
+    variable request_reconciliation
     foreach key {this_state this_substate previous_state previous_substate event_time} {
         if {![dict exists $event $key]} {return}
     }
     incr event_sequence
+    set previous_event $last_state_event
     set last_state_event $event
     set this [dict get $event this_state]
     set previous [dict get $event previous_state]
@@ -466,7 +505,16 @@ proc ::aiden::core::observe_state {event} {
         if {($action eq "start" && [_mode $this] eq [dict get $pending_request mode]) || \
             ($fresh && $action eq "stop" && [_mode $this] eq {} && $this in {Idle Sleep}) || \
             ($fresh && $action eq "sleep" && $this eq "Sleep") || \
-            ($fresh && $action eq "wake" && $this eq "Idle")} {set pending_request {}}
+            ($fresh && $action eq "wake" && $this eq "Idle")} {
+            set pending_request {}
+        } elseif {$action eq "start" && $this eq "Sleep" && $previous in {Idle GoingToSleep} &&
+            [_start_ends_at_sleep $event $previous_event]} {
+            # A connected Sleep transition can end an unobserved Start only
+            # after the native queue has no state write left to deliver.
+            set request_reconciliation [dict create id [dict get $pending_request id] action start \
+                new_operation 1 source native_sleep_event event_time [dict get $event event_time]]
+            set pending_request {}
+        }
     }
 }
 
@@ -823,8 +871,7 @@ proc ::aiden::core::_reconcile_idle_read {read} {
     if {($state & 255) != [_read ::de1(state)] || ($substate & 255) != [_read ::de1(substate)] ||
         [_native_substate] eq "unknown" || [string match Error_* [_native_substate]]} {return}
     foreach entry [_read ::de1(cmdstack)] {
-        set cmd [lindex $entry 1]
-        if {[namespace tail [lindex $cmd 0]] eq "de1_comm" && [lrange $cmd 1 2] eq {write RequestedState}} {return}
+        if {[_requested_state_write [lindex $entry 1]]} {return}
     }
     set now [expr {[clock milliseconds] / 1000.0}]
     set request_reconciliation [dict create id [dict get $pending_request id] action stop \
@@ -841,6 +888,7 @@ proc ::aiden::core::command {action args} {
     variable request_sequence
     variable request_context
     variable request_reconciliation
+    variable connection_epoch
     set s [snapshot]
     set mode {}
     if {$action eq "start"} {
@@ -856,8 +904,12 @@ proc ::aiden::core::command {action args} {
         if {[llength $args]} {error "$action accepts no arguments"}
         switch -- $action {
             stop {
-                if {![dict get $s connected]} {error {Stop delivery cannot be verified while disconnected}}
-                if {[dict get $s native_state] in {Sleep GoingToSleep}} {error {The machine is sleeping; use explicit Wake}}
+                if {![dict get $s connected]} {
+                    return -code error -errorcode {AIDEN COMMAND NOT_DISPATCHED} {Stop delivery cannot be verified while disconnected}
+                }
+                if {[dict get $s native_state] in {Sleep GoingToSleep}} {
+                    return -code error -errorcode {AIDEN COMMAND NOT_DISPATCHED} {The machine is sleeping; use explicit Wake}
+                }
                 set api ::start_idle
             }
             tare {
@@ -890,14 +942,18 @@ proc ::aiden::core::command {action args} {
             default {error "Unsupported Aiden action: $action"}
         }
     }
-    if {![_has $api]} {error "The installed action $api is unavailable"}
+    if {![_has $api]} {
+        return -code error -errorcode {AIDEN COMMAND NOT_DISPATCHED} "The installed action $api is unavailable"
+    }
     set track [expr {$action in {start stop sleep wake}}]
     if {$track} {
         set new_operation [expr {$action eq "start" || ($pending_request ne {} && \
             [dict exists $pending_request new_operation] && [dict get $pending_request new_operation])}]
         incr request_sequence
         set pending_request [dict create id $request_sequence action $action mode $mode api $api status requested \
-            request_time [expr {[clock milliseconds] / 1000.0}] new_operation $new_operation]
+            request_time [expr {[clock milliseconds] / 1000.0}] connection_epoch $connection_epoch \
+            device_handle [_read ::de1(device_handle)] \
+            new_operation $new_operation]
         set request_reconciliation {}
     }
     if {$action eq "stop"} {

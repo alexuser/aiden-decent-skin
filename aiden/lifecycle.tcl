@@ -397,7 +397,15 @@ proc ::aiden::lifecycle::_reconcile_save {snapshot} {
         dict set status confirmed 1
     }
     dict set data persistence_status $status
-    dict set data history_status [dict get $current id] $status
+    set recent [dict create]
+    foreach shot [dict get $data history] {
+        set id [dict get $shot id]
+        if {[dict exists $data history_status $id]} {
+            dict set recent $id [dict get $data history_status $id]
+        }
+    }
+    dict set recent [dict get $current id] $status
+    dict set data history_status $recent
 }
 
 proc ::aiden::lifecycle::_finalize {snapshot} {
@@ -459,7 +467,8 @@ proc ::aiden::lifecycle::_finalize {snapshot} {
     dict set data last_result $result
     if {[dict get $current mode] eq "espresso"} {
         dict set data retained_result $result
-        dict set data history [linsert [dict get $data history] 0 $result]
+        # Retain at most twenty shot graphs in RAM. Native history is untouched.
+        dict set data history [linsert [lrange [dict get $data history] 0 18] 0 $result]
     }
     _reconcile_save $snapshot
 }

@@ -1735,7 +1735,9 @@ proc ::aiden::ui::mount_pending_stop {{instruction_pages {ghc_espresso ghc_steam
     variable palette
     set count 0
     foreach page $instruction_pages {
-        if {![dui page exists $page]} {continue}
+        if {[namespace which -command ::aiden::core::native_page_exists] ne {}} {
+            if {![::aiden::core::native_page_exists $page]} {continue}
+        } elseif {![dui page exists $page]} {continue}
         if {[info exists widgets(pending_stop,$page)]} {incr count; continue}
         dui add shape round_outline $page 2192 1182 2462 1452 -tags aiden_pending_stop_surface -radius 48 -width 3 \
             -fill $palette(stop) -outline $palette(stop_outline)

@@ -3,6 +3,10 @@
 **0.1.0-alpha.2 is a developer preview. It has no live machine validation.
 App-update survival is untested.**
 
+The tablet tests ran with BLE and USB disabled. Live Start, Stop, Stop retry,
+GHC handoff and transport timing remain unverified. Profile writes, state-file
+recovery and full rollback also need tests on the installed app.
+
 Set `AIDEN_NATIVE_REFERENCE` to the nightly directory containing
 `history_viewer.tcl` to include the optional native history check.
 Run `python3 tools/check.py` with Tcl 8.5 or 8.6 and tcltest. Portable
@@ -11,14 +15,8 @@ command guards, recipe precision and cancellation, workflows, native routes,
 local file checks, and startup recovery. UI fixtures check native page routes,
 disabled controls, Stop targets, and missing telemetry. Optional source tests
 need local reference directories. Do not commit or distribute those files.
-
-The isolated tablet check used SM-X218U and nightly de1app 1.46.1.329. The test
-launcher disabled BLE and USB. The tablet opened the profile browser and
-showed the Aiden thumbnail in the native chooser. The refresh timer and
-all three Android transport traces stopped on the native pages. Returning
-home restored one timer and one trace on each transport command. These
-traces do not prove machine or scale connection. The check did not use a
-physical machine. It did not validate profile apply, copy, reset, Start, Stop, or transport timing.
+Run `python3 tools/native-interfaces.py --check` to verify the published
+interface list against the Tcl source.
 
 The alpha.1 archive is historical. On 2026-10-03, an earlier private tablet
 check covered skin selection, profile preview, draft cancellation, workflow
@@ -38,40 +36,21 @@ Release artifacts use an explicit file set. They include asset licenses and
 exclude settings, profiles, history, device identifiers, private screenshots,
 backups, and runtime logs.
 
-## Samsung test record for issue #1
+## Samsung nightly screen test
 
-On 2026-12-31 the isolated test used the default skin and Aiden at 1920×1200,
-without DSx2. The nightly archive SHA-256 was
-`d8fa0e7e96216b591aa13f9a8681771c58118e62c34a828d8b0951f4c4f177e0`.
-The launcher disabled both transports. These are observations from the
-tablet interpreter. The timer identifiers apply to this run only.
-
-| Page in visit order | Refresh timer | Aiden traces on userdata_append, de1_comm, de1_ble_handler |
-| --- | --- | --- |
-| aiden_home | after#588 | 1, 1, 1 |
-| aiden_utilities | after#697 | Not recorded here |
-| off | none | 0, 0, 0 |
-| tabletstyles | none | 0, 0, 0 |
-| settings_4 | none | Not recorded here |
-| off | none | 0, 0, 0 |
-| aiden_home | after#1016 | 1, 1, 1 |
-
-The tablet check preceded the follow-up changes to Stop, recovery and
-existing native page handling. The Tcl tests cover those changes with
-simulated inputs. They do not establish physical Stop timing.
-
-## Issue 1 follow-up on the Samsung
-
-The local candidate for [de1app PR 386](https://github.com/decentespresso/de1app/pull/386)
-was `bcdb878c487b9fd49c89e4059726c29aa3508295`. On 2026-12-31 the test used
-SM-X218U at 1920×1200 with nightly 1.46.1.329. The nightly source ZIP SHA-256
+The test covered local candidate `bcdb878c487b9fd49c89e4059726c29aa3508295`
+for [de1app PR 386](https://github.com/decentespresso/de1app/pull/386).
+On 2026-12-31 the test used SM-X218U at 1920×1200 with nightly 1.46.1.329.
+The nightly source ZIP SHA-256
 was `111592f87e5b7d10be8cc96ccfdcb1047c21705c846eb48ff0dcf9cec7002262`.
 The test checked the deployed Tcl hashes against the local package.
 Only default and Aiden skins were present. Android Bluetooth was off.
 The isolated launcher disabled BLE and USB and invoked screen actions.
 The test used the bundled Gentle and sweet profile for Recipe.
+The trace counts refer to `userdata_append`, `de1_comm` and `de1_ble_handler`
+in that order. Timer IDs apply only to this run.
 
-| Page | Refresh timer ID | Execution traces in the order listed above |
+| Page | Refresh timer ID | Aiden trace counts |
 | --- | --- | --- |
 | Home | 770 | 1, 1, 1 |
 | Utilities | 788 | 1, 1, 1 |
@@ -88,8 +67,7 @@ The test used the bundled Gentle and sweet profile for Recipe.
 | Native off page after version acknowledgment | none | 0, 0, 0 |
 | Home after return | 1400 | 1, 1, 1 |
 
-No startup or runtime error file appeared during this pass. The desktop
-suite passed 285 tests on both Tcl 8.5 and 8.6. The DUI fixture covered
-nine pages and 81 controls. Simulated tests cover group-head Stop, explicit
-retry and state-file recovery. This screen check does not verify those
-behaviors on a live machine, profile writes, heater operation or app updates.
+No startup or runtime error file appeared during this pass. For this commit,
+the desktop suite passed 285 tests on both Tcl 8.5 and 8.6. The DUI fixture
+covered nine pages and 81 controls. Simulated tests covered group-head Stop,
+explicit retry and state-file recovery.

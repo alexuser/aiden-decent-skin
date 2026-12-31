@@ -106,7 +106,7 @@ proc ::aiden::app::boot {} {
                 [namespace which -command ::aiden::distribution::boot_failure] ne {}} {
             set started 0
             pause
-            if {[info exists loading] && $loading ne {}} {
+            if {[info exists loading] && $loading ne {} && [file isfile [file join $::aiden::root $loading]]} {
                 dict set options -aiden_state_file [file join $::aiden::root $loading]
             }
             ::aiden::distribution::boot_failure $problem $options
@@ -185,7 +185,7 @@ proc ::aiden::app::sample {} {
     dict set snapshot can_devices [expr {[get $native context_verified 0] &&
         [get $native pending] eq {} && ![get $native native_finalization_pending 0] &&
         (![get $native connected 0] || [get $native editable 0] || $can_wake)}]
-    dict set snapshot can_recover [expr {![get $snapshot busy 0]}]
+    dict set snapshot can_recover [expr {![get $snapshot busy 0] && ([get $native editable 0] || $can_wake)}]
     dict set snapshot graph [get $native graph_vectors]
     dict set snapshot readiness [get $native state]
     dict set snapshot scale [dict create weight [get $native weight] quality [get $snapshot weight_quality unavailable] \
@@ -318,9 +318,10 @@ proc ::aiden::app::dispatch_operation {intent args} {
     if {$intent eq "stop"} {show_stop_feedback}
     if {[catch {::aiden::core::command $intent {*}$args} problem options]} {
         set observed [::aiden::core::snapshot]
-        # Empty transport state proves the core guard rejected before dispatch.
-        # An uncertain native call retains its pending record and stays unknown.
-        if {[get $observed pending] eq {}} {
+        # A Stop guard can refuse before dispatch while Start is still pending.
+        # Keep pending Stop and uncertain native calls locked until observation.
+        if {[get $observed pending] eq {} || ($intent eq "stop" &&
+            [get $observed pending] eq "start" && [get $options -errorcode] eq {AIDEN COMMAND NOT_DISPATCHED})} {
             dict set observed request_action $intent
             dict set observed request_outcome rejected
             dict set observed request_reason $problem

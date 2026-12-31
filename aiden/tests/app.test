@@ -196,6 +196,47 @@ test pending-stop-repeat-1 {Repeated Stop taps do not replay a pending physical 
     list $::fixture::calls [dict get $::fixture::rendered phase] \
         [dict get $::fixture::rendered primary_enabled]
 } -result {{{command start espresso} {command stop}} stop-requested 0}
+test pending-start-stop-refusal-1 {A pre-dispatch Stop refusal does not latch Stop or clear the pending Start} -setup {
+    reset_fixture
+    rename ::aiden::core::command ::fixture::saved_command
+    proc ::aiden::core::command {action args} {
+        if {$action eq "stop" && [dict get $::fixture::state native_state] eq "Sleep"} {
+            return -code error -errorcode {AIDEN COMMAND NOT_DISPATCHED} {The machine is sleeping; use explicit Wake}
+        }
+        ::fixture::saved_command $action {*}$args
+    }
+} -body {
+    ::aiden::app::action primary
+    dict set ::fixture::state pending start
+    dict set ::fixture::state state sleep
+    dict set ::fixture::state native_state Sleep
+    ::aiden::app::action stop
+    set refused $::fixture::rendered
+    dict set ::fixture::state state idle
+    dict set ::fixture::state native_state Idle
+    set awake [::aiden::app::sample]
+    ::aiden::app::action stop
+    list [dict get $refused pending] [dict get $refused can_wake] [dict get $refused notice] \
+        [dict get $awake primary_action] [dict get $awake primary_enabled] $::fixture::calls
+} -cleanup {
+    rename ::aiden::core::command {}
+    rename ::fixture::saved_command ::aiden::core::command
+} -result {start 0 {The machine is sleeping; use explicit Wake} stop 1 {{command start espresso} {command stop}}}
+test pending-start-verified-sleep-1 {Verified Sleep restores Wake and Devices without replaying Start or Stop} -body {
+    reset_fixture
+    ::aiden::app::action primary
+    dict set ::fixture::state pending start
+    ::aiden::app::sample
+    dict set ::fixture::state state sleep
+    dict set ::fixture::state native_state Sleep
+    dict set ::fixture::state pending {}
+    dict set ::fixture::state request_action start
+    dict set ::fixture::state request_outcome not-started
+    set asleep [::aiden::app::sample]
+    set before $::fixture::calls
+    ::aiden::app::action primary
+    list [dict get $asleep primary_action] [dict get $asleep can_devices] $before $::fixture::calls
+} -result {wake 1 {{command start espresso}} {{command start espresso} {command wake}}}
 test pending-stop-retry-1 {After the delay only another explicit Stop resends the command} -body {
     reset_fixture
     ::aiden::app::action primary

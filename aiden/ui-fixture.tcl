@@ -3,6 +3,8 @@
 # Recipe arithmetic is checked against the controller's pure normalizer.
 namespace eval ::fixture {
     variable pages {}
+    variable page_actions {}
+    variable canvas_tags {}
     variable current aiden_home
     variable commands {}
     variable items {}
@@ -98,6 +100,11 @@ proc ::fixture::widget {name args} {
     return {}
 }
 proc .can {args} {
+    if {[lrange $args 0 1] eq {find withtag}} {
+        set tag [lindex $args 2]
+        if {[dict exists $::fixture::canvas_tags $tag]} {return [dict get $::fixture::canvas_tags $tag]}
+        return {}
+    }
     if {[lindex $args 0] eq {coords}} {return {0 0}}
     if {[lindex $args 0] eq {itemconfigure}} {set ::fixture::canvas_options([lindex $args 1]) [lrange $args 2 end]}
     return {}
@@ -107,6 +114,7 @@ proc ::dui::platform::rescale_x {x} {return [expr {$x*.75}]}
 proc ::dui::platform::rescale_y {y} {return [expr {$y*.75}]}
 proc ::dui {section args} {
     variable ::fixture::pages
+    variable ::fixture::page_actions
     variable ::fixture::current
     variable ::fixture::commands
     variable ::fixture::items
@@ -132,6 +140,7 @@ proc ::dui {section args} {
             set page [lindex $args 1]
             switch -- $action {
                 exists {return [expr {$page in $pages}]}
+                items {return [::fixture::find $page *]}
                 add {
                     if {$page in $pages} {error "Duplicate native page $page"}
                     lappend pages $page
@@ -139,22 +148,40 @@ proc ::dui {section args} {
                 }
                 current {return $current}
                 show - load {
+                    set previous $current
                     set current $page
                     dict for {id item_page} $item_pages {
                         set state hidden
                         if {$item_page eq $page} {set state [dict get $initial_states $id]}
                         dict set states $id $state
                     }
+                    # Native DUI queues hide (with page arguments) before show.
+                    if {$previous ne $page} {
+                        if {[dict exists $page_actions $previous,hide]} {
+                            foreach callback [dict get $page_actions $previous,hide] {
+                                after idle $callback $previous $page
+                            }
+                        }
+                        if {[dict exists $page_actions $page,show]} {
+                            foreach callback [dict get $page_actions $page,show] {after idle $callback}
+                        }
+                    }
                     return $page
                 }
-                add_action {return {}}
+                add_action {
+                    dict lappend page_actions $page,[lindex $args 2] [lindex $args 3]
+                    return {}
+                }
                 default {error "Unhandled page action: $args"}
             }
         }
         add {
             set type [lindex $args 0]
             if {$type eq {shape}} {set page [lindex $args 2]} else {set page [lindex $args 1]}
-            if {$page ni $pages} {error "Unregistered page $page"}
+            if {$page ni $pages && [llength [::fixture::find $page *]] == 0 &&
+                    ![dict exists $::fixture::canvas_tags $page]} {
+                error "Unregistered page $page"
+            }
             if {$page eq {off}} {lappend ::fixture::native_adds $args}
             if {$page eq {aiden_dependency_error} && $type eq {dtext}} {
                 set text_pos [lsearch -exact $args -text]
