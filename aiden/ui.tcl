@@ -207,15 +207,16 @@ proc ::aiden::ui::icon_button {page tag x y width name command {group {}}} {
     lappend control_tags($page,$tag) ${tag}_ring ${tag}_icon
 }
 
-proc ::aiden::ui::base {page {backdrop 0}} {
+proc ::aiden::ui::base {page {wide 0}} {
     variable palette
-    text $page ${page}_brand 78 57 decent 36 text 0 bold
-    label $page ${page}_status 375 86 status 19 soft 440
-    dui add shape oval $page 349 93 361 105 -tags ${page}_dot -fill $palette(mint) -outline {}
-    if {$backdrop} {
-        label $page ${page}_back_profile 86 343 profile_title 58 dim 1700 bold
-        label $page ${page}_back_recipe 88 494 recipe_line 37 dim 1600
-        text $page ${page}_back_graph 88 723 {Last shot} 24 dim
+    if {$wide} {
+        # The narrow left margin cannot hold the Home header or a profile.
+        text $page ${page}_brand 42 88 decent 23 text 0 bold
+        dui add shape oval $page 46 192 58 204 -tags ${page}_dot -fill $palette(mint) -outline {}
+    } else {
+        text $page ${page}_brand 78 57 decent 36 text 0 bold
+        label $page ${page}_status 375 86 status 19 soft 440
+        dui add shape oval $page 349 93 361 105 -tags ${page}_dot -fill $palette(mint) -outline {}
     }
     text $page ${page}_signature 78 1527 {A I D E N} 12 dim 0 bold
 }
@@ -226,7 +227,7 @@ proc ::aiden::ui::sheet {page title subtitle {wide 0}} {
     set x1 2484
     set y1 1330
     if {$wide} {set x 315; set y 82; set y1 1518}
-    base $page 1
+    base $page $wide
     panel $page ${page}_shadow [expr {$x-6}] [expr {$y+14}] [expr {$x1+6}] [expr {$y1+18}] inset 42
     panel $page ${page}_panel $x $y $x1 $y1 panel 40
     text $page ${page}_heading [expr {$x+64}] [expr {$y+56}] $title 40 text [expr {$x1-$x-200}] bold

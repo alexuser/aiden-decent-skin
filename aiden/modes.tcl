@@ -215,7 +215,7 @@ proc ::aiden::modes::get {mode} {
     switch -- $mode {
         flush {set hint {Native flush duration and flow. Remove the portafilter.}}
         steam {set hint {Flow is shown in mL/s. Heater temperature is a setpoint; milk temperature is not measured. 134 C turns the heater off.}}
-        water {set hint {Amount follows the native volume or scale weight stop route. Temperature is the water setpoint.}}
+        water {set hint {Stop by volume or weight. Temperature is the water setpoint.}}
     }
     return [dict create mode $mode title $title fields $fields values $values \
         editable $editable reason $reason hint $hint scope {Native settings; the next operation still requires explicit Start}]

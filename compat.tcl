@@ -60,8 +60,8 @@ proc ::aiden::distribution::load {root} {
     }
     foreach page {espresso steam water hotwaterrinse steamrinse} {
         if {[has_page $page]} {continue}
-        dui page add $page -namespace false -bg_color #10382e -bg_img {}
-        dui add dbutton $page 0 0 -bwidth 2560 -bheight 1600 -label Stop \
+        dui page add $page -namespace false -bg_color #9c302c -bg_img {}
+        dui add dbutton $page 0 0 -bwidth 2560 -bheight 1600 -label Stop -label_font_size 72 \
             -fill #9c302c -label_fill #ffffff -command {::aiden::app::action stop}
     }
     set active 1
