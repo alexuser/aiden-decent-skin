@@ -741,6 +741,35 @@ namespace eval ::transport_fixture {
     }
 }
 
+test visible-hooks-1 {Hide removes only our traces. Resume installs one of each.} -setup {
+    ::transport_fixture::setup
+    proc ::unrelated {args} {}
+    trace add execution ::userdata_append enter ::unrelated
+} -body {
+    set counts {}
+    foreach visible {0 0 1 1 0} {
+        ::aiden::core::set_transport_visible $visible
+        foreach api {::userdata_append ::de1_comm ::de1_ble_handler} {
+            lappend counts [llength [trace info execution $api]]
+        }
+    }
+    list $counts [trace info execution ::userdata_append]
+} -cleanup {
+    ::transport_fixture::cleanup
+    rename ::unrelated {}
+} -result {{1 0 0 1 0 0 2 1 1 2 1 1 1 0 0} {{enter ::unrelated}}}
+
+test visible-hooks-2 {A gap in observations cannot acknowledge a pending Stop} -setup {
+    ::transport_fixture::setup
+    ::transport_fixture::stop_pending
+} -body {
+    ::aiden::core::set_transport_visible 0
+    ::transport_fixture::packet w \x02
+    ::aiden::core::set_transport_visible 1
+    ::transport_fixture::packet r \x02\x00
+    dict get [::aiden::core::snapshot] pending
+} -cleanup {::transport_fixture::cleanup} -result stop
+
 test reconciliation-1 {Cached Idle, repeated snapshots, and ACK alone do not reconcile a no-flow Stop} -setup {
     ::transport_fixture::setup
     ::core_fixture::native_event Idle ready Idle ready 999.0

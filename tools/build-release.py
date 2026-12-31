@@ -3,10 +3,11 @@
 from pathlib import Path
 import hashlib
 import json
+import os
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0-alpha.1"
+VERSION = "0.1.0-alpha.2"
 files = [ROOT / name for name in ("skin.tcl", "compat.tcl", "dependency-manifest.tcl", "preflight.tcl", "README.md", "COPYING", "NOTICE", "CHANGELOG.md")]
 files += [ROOT / "docs" / (name + ".md") for name in ("install", "removal", "compatibility", "validation", "assets")]
 files += [ROOT / "aiden" / (name + ".tcl") for name in ("bootstrap", "app", "core", "lifecycle", "recipe", "modes", "ui")]
@@ -18,6 +19,7 @@ for icon in icons:
     if hashlib.sha256(source.read_bytes()).hexdigest() != icon["sha256"]:
         raise SystemExit("Icon source changed; review and update provenance first")
 for resolution in ("1280x800", "1920x1200", "2560x1600"):
+    files.append(ROOT / resolution / "icon.jpg")
     for icon in icons:
         for tone in ("soft", "mint", "white", "dark"):
             for size in (40, 56, 72, 112):
@@ -27,7 +29,7 @@ if any(not p.is_file() or p.is_symlink() for p in files):
 names = sorted({p.relative_to(ROOT).as_posix() for p in files})
 (ROOT / "filelist.txt").write_text("\n".join(names + ["filelist.txt"]) + "\n")
 names.append("filelist.txt")
-output = ROOT / "dist"
+output = Path(os.environ.get("AIDEN_DIST", ROOT / "dist"))
 output.mkdir(exist_ok=True)
 archive = output / f"Aiden-{VERSION}.zip"
 with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:

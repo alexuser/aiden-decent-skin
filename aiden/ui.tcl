@@ -114,10 +114,6 @@ proc ::aiden::ui::font {size {weight regular}} {
     if {$weight eq {bold}} {set filename Inter-SemiBold.ttf}
     if {![catch {dui font get $filename $size} value] && $value ne {}} {
         set widgets($key) $value
-    } elseif {[info commands ::skin_font] ne {}} {
-        set family font
-        if {$weight eq {bold}} {set family font_bold}
-        set widgets($key) [::skin_font $family $size]
     } else {
         set widgets($key) [list Helvetica $size [expr {$weight eq {bold} ? {bold} : {normal}}]]
     }
@@ -257,6 +253,9 @@ proc ::aiden::ui::mount {} {
     foreach page $pages {
         dui page add $page -namespace false -bg_color $palette(background) -bg_img {}
         dui page add_action $page show [list ::aiden::ui::page_shown $page]
+        foreach event {show hide} {
+            dui page add_action $page $event ::aiden::app::visibility_changed
+        }
     }
     mount_home
     mount_recipe
@@ -343,7 +342,7 @@ proc ::aiden::ui::mount_home {} {
     icon $page aiden_next_settings_icon 2108 885 graph-options 40 soft aiden_mode_context
     hit $page aiden_mode_settings_hit 1482 835 674 120 [list ::aiden::ui::open_mode_settings] aiden_mode_context
     label $page aiden_next_hint 1505 996 mode_hint 22 muted 650 regular aiden_mode_context
-    icon_button $page aiden_skip 2262 956 132 advance [list ::aiden::ui::dispatch next] aiden_skip
+    icon_button $page aiden_skip_hit 2262 956 132 advance [list ::aiden::ui::dispatch next] aiden_skip
     label $page aiden_stage_name 2208 933 stage_name 17 muted 260 regular aiden_stage
     icon $page aiden_stage_icon 2327 1048 advance 72 soft aiden_stage
     hit $page aiden_stage_hit 2192 920 270 197 [list ::aiden::ui::dispatch advance] aiden_stage
@@ -550,11 +549,11 @@ proc ::aiden::ui::mount_utilities {} {
         {graph-options Calibration {Machine and scale settings} calibration}
         {scale Devices {Machine and scale connections} devices}
         {history History {Shots, comparisons and notes} history}
-        {bookmark-simple {Saved setups} {Recipes and workflows} saved_setups}
+        {bookmark-simple {Workflows} {Choose a mode sequence} workflow}
         {graph-options {Advanced profiles} {Compatible native profile editor} advanced}
         {gear-six Extensions {Journal and sharing preferences} extensions}
         {moon Sleep {Put the machine to sleep} sleep}
-        {back {Original skin} {Return to the installed Decent UI} original_skin}
+        {back {Skin chooser} {Open the Decent skin menu} original_skin}
     }
     set i 0
     foreach row $entries {
@@ -592,7 +591,6 @@ proc ::aiden::ui::mount_workflow {} {
     }
     label $page aiden_workflow_hint 1035 1072 workflow_hint 18 muted 1330
     button $page aiden_workflow_cancel 1035 1186 210 86 Cancel [list ::aiden::ui::cancel $page]
-    button $page aiden_workflow_save 1757 1186 282 86 {Save setup} [list ::aiden::ui::dispatch workflow_save]
     button $page aiden_workflow_use 2065 1186 353 86 {Use workflow} [list ::aiden::ui::commit_workflow] 1
 }
 

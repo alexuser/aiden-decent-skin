@@ -1,3 +1,6 @@
+1280x800/icon.jpg
+1920x1200/icon.jpg
+2560x1600/icon.jpg
 CHANGELOG.md
 COPYING
 LICENSES/GPL-3.0-only.txt

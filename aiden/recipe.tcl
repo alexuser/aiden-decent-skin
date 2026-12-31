@@ -494,8 +494,8 @@ proc ::aiden::recipe::profile_path {id} {
 proc ::aiden::recipe::guard {} {
     variable profile_dir
     variable state_file
-    require_commands {::aiden::core::snapshot ::homedir ::profile_vars ::profile::read_legacy}
-    if {$profile_dir ne [file normalize [file join [::homedir] profiles]]} {
+    require_commands {::aiden::core::snapshot ::data_directory ::profile_vars ::profile::read_legacy}
+    if {$profile_dir ne [file normalize [file join [::data_directory] profiles]]} {
         error {Recipe commits require the app's actual profile directory}
     }
     if {$state_file eq {}} {error {Aiden recipe persistence is not configured}}

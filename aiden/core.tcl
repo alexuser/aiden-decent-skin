@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Aiden's boundary to the inspected de1app1.46.1.1 / DSx2 Damian runtime.
+# Aiden's boundary to the native de1app runtime.
 # Source and snapshot are read-only. Only command dispatches physical requests.
 # Bootstrap must explicitly install observers after the native app has loaded.
 # No native callback, history writer, safety policy, or timer is replaced here.
@@ -542,7 +542,7 @@ proc ::aiden::core::observe_complete {event} {
     incr event_sequence
 }
 
-proc ::aiden::core::install_event_hooks {} {
+proc ::aiden::core::install_event_hooks {{transport 1}} {
     variable hook_flags
     set bindings [dict create \
         ::de1::event::listener::on_all_state_change_add ::aiden::core::observe_state \
@@ -556,29 +556,43 @@ proc ::aiden::core::install_event_hooks {} {
             dict set hook_flags $registrar 1
         }
     }
-    # Native StateInfo reads with an unchanged value do not emit a state-change
-    # event. Add read-only execution observers to the exact inspected transport
-    # entry points; preserve their names, bodies, callbacks, and return values.
-    if {[_transport_hooks_available]} {
-        foreach {api operations callback} {
-            ::userdata_append enter ::aiden::core::_queue_trace
-            ::de1_comm {enter leave} ::aiden::core::_comm_trace
-            ::de1_ble_handler {enter leave} ::aiden::core::_ble_trace
-        } {
+    if {$transport} {set_transport_visible 1}
+    return $hook_flags
+}
+
+# Keep native lifecycle listeners for completion and disconnect. The three
+# high-frequency transport traces belong only to visible operating pages.
+proc ::aiden::core::set_transport_visible {visible} {
+    variable hook_flags
+    if {$visible && ![_transport_hooks_available]} {return}
+    foreach {api operations callback} {
+        ::userdata_append enter ::aiden::core::_queue_trace
+        ::de1_comm {enter leave} ::aiden::core::_comm_trace
+        ::de1_ble_handler {enter leave} ::aiden::core::_ble_trace
+    } {
+        if {$visible} {
             if {![dict exists $hook_flags $api]} {
-                if {[lsearch -exact [trace info execution $api] [list $operations $callback]] < 0} {
-                    trace add execution $api $operations $callback
-                }
+                trace add execution $api $operations $callback
                 dict set hook_flags $api 1
             }
+        } elseif {[dict exists $hook_flags $api]} {
+            if {[_has $api]} {trace remove execution $api $operations $callback}
+            dict unset hook_flags $api
         }
     }
-    return $hook_flags
+    if {!$visible} {
+        # An unobserved interval cannot prove that Stop reached Idle.
+        foreach field {transport_write transport_read transport_read_context transport_calls ble_calls} {
+            set ::aiden::core::$field {}
+        }
+    }
 }
 
 proc ::aiden::core::_transport_hooks_available {} {
     if {![string is true -strict [_read ::android]] ||
-        [package provide de1_comms] ne "1.1" || [package provide de1_bluetooth] ne "1.1"} {return 0}
+        [package provide de1_comms] eq {} || [package provide de1_bluetooth] eq {} ||
+        ![package vsatisfies [package provide de1_comms] 1.1] ||
+        ![package vsatisfies [package provide de1_bluetooth] 1.1]} {return 0}
     foreach api {::userdata_append ::de1_comm ::de1_ble_handler} {
         if {![_has $api]} {return 0}
     }
@@ -961,7 +975,6 @@ proc ::aiden::core::route {target} {
         settings - machine - maintenance - cleaning {set page settings_3}
         scale - app {set page settings_4}
         extensions {set page extensions}
-        workflow {set page workflow_settings}
         descale {set page descale_prepare}
         history {set page history_viewer}
         original - native_home {set page off}

@@ -397,8 +397,8 @@ proc ::aiden::modes::configure {args} {
 proc ::aiden::modes::_workflow_path {} {
     variable state_file
     if {$state_file eq {}} {
-        if {[info commands ::skin_directory] eq {}} {error {A local Aiden workflow file has not been configured}}
-        return [file join [::skin_directory] settings aiden_workflows.tcl]
+        if {[info commands ::data_directory] eq {}} {error {A local Aiden workflow file has not been configured}}
+        return [file join [::data_directory] Aiden workflow-state.tcl]
     }
     return $state_file
 }
@@ -576,17 +576,4 @@ proc ::aiden::modes::workflow {action args} {
         }
         default {error "Unsupported workflow action: $action"}
     }
-}
-
-proc ::aiden::modes::setup {{action route}} {
-    if {$action ne "route"} {error {Saved beverage setups use the existing native DSx2 save/load surface}}
-    # No atomic combined recipe/mode serializer exists in the recipe module.
-    # Native favorites are broad saved setups, distinct from profile bookmarks.
-    # Metadata only: the app's verified utility dispatcher owns page navigation.
-    return [dict create route native_home page off configuration_page workflow_settings \
-        title {Saved beverage setups} \
-        scope {Native DSx2 setup: recipe identity, dose and grinder settings, steam heater/flow/duration, flush duration, hot-water flow/temperature/amount, and DSx2 workflow/jug settings} \
-        reason {Use native DSx2 named setup controls; Aiden has no combined recipe-and-mode load transaction} \
-        source {source/DSx2/code/save_and_load.tcl:1-24,94-140,146-204; source/DSx2/pages/cafe/cafe.tcl:74,536-561} \
-        auto_start 0 bookmark 0]
 }

@@ -15,7 +15,8 @@ namespace eval ::aiden::core {
         if {$::fixture::snapshot_failure} {error {synthetic snapshot failure}}
         return $::fixture::state
     }
-    proc install_event_hooks {} {lappend ::fixture::calls observers}
+    proc set_transport_visible {visible} {}
+    proc install_event_hooks {transport} {lappend ::fixture::calls observers}
     proc command {args} {lappend ::fixture::calls [linsert $args 0 command]}
     proc route {target} {
         lappend ::fixture::calls [list route $target]
@@ -56,10 +57,10 @@ namespace eval ::aiden::ui {
     proc set_catalog {value} {}
     proc set_recipe {value} {}
 }
-proc homedir {} {return /tmp}
+proc data_directory {} {return /tmp}
 proc dui {args} {return $::fixture::screen}
 proc page_show {page} {set ::fixture::screen $page}
-proc skins_page_change_due_to_de1_state_change {state} {lappend ::fixture::calls [list native_state $state]}
+proc page_change_due_to_de1_state_change {state} {lappend ::fixture::calls [list native_state $state]}
 proc reset_fixture {{state idle}} {
     if {$::aiden::app::timer ne {}} {after cancel $::aiden::app::timer}
     if {$::aiden::app::hold_timer ne {}} {after cancel $::aiden::app::hold_timer}
@@ -102,8 +103,8 @@ test ghc-operation-started-1 {Actual dispensing returns to the Aiden operating s
     list $::fixture::screen $::fixture::calls
 } -result {aiden_home {{native_state Espresso} cancel}}
 test ghc-native-destination-1 {Restore instructions from off, but preserve native warnings} -body {
-    rename ::aiden::app::native_state_change ::fixture::saved_native_state_change
-    proc ::aiden::app::native_state_change {state} {set ::fixture::screen $::fixture::destination}
+    rename ::page_change_due_to_de1_state_change ::fixture::saved_native_state_change
+    proc ::page_change_due_to_de1_state_change {state} {set ::fixture::screen $::fixture::destination}
     set screens {}
     foreach destination {off machine_warning} {
         reset_fixture
@@ -113,8 +114,8 @@ test ghc-native-destination-1 {Restore instructions from off, but preserve nativ
         ::aiden::app::state_change Idle
         lappend screens $::fixture::screen
     }
-    rename ::aiden::app::native_state_change {}
-    rename ::fixture::saved_native_state_change ::aiden::app::native_state_change
+    rename ::page_change_due_to_de1_state_change {}
+    rename ::fixture::saved_native_state_change ::page_change_due_to_de1_state_change
     set screens
 } -result {ghc_espresso machine_warning}
 test navigation-1 {Changing modes only prepares one} -body {
@@ -248,7 +249,7 @@ test standalone-module-failure-1 {Standalone module errors escape bootstrap for 
     puts $fd {error {synthetic module failure}}
     close $fd
     set child [interp create]
-    $child eval {namespace eval ::aiden {variable standalone 1}}
+    $child eval {namespace eval ::aiden::distribution {proc state_root {} {return [pwd]}}}
     set code [catch {$child eval [list source [file join $dir bootstrap.tcl]]} problem]
     interp delete $child
     removeDirectory $dir
@@ -477,7 +478,7 @@ proc ::fixture::stale_draft_probe {kind departure} {
         $child eval [list source [file join $::root app.tcl]]
         $child eval {namespace eval ::fixture {variable calls {}; variable screen aiden_home; variable snapshot_failure 0; variable recipe_failure 0; variable render_failures 0}}
         foreach command {::aiden::core::snapshot ::aiden::core::command ::aiden::recipe::working ::aiden::recipe::cancel \
-            ::aiden::ui::show ::aiden::ui::render ::dui ::homedir ::page_show ::aiden::app::native_state_change} {
+            ::aiden::ui::show ::aiden::ui::render ::dui ::data_directory ::page_show ::page_change_due_to_de1_state_change} {
             $child eval [list namespace eval [namespace qualifiers $command] {}]
             $child eval [list proc $command [info args $command] [info body $command]]
         }
@@ -574,5 +575,20 @@ test workflow-poll-takeover-stale-apply-1 {A polled operation discards the workf
 } -result {1 1 0 espresso 0}
 after cancel $::aiden::app::timer
 if {$::aiden::app::hold_timer ne {}} {after cancel $::aiden::app::hold_timer}
+test hidden-1 {Queued stale events cannot rearm timers on a native page} -body {
+    reset_fixture
+    set ::aiden::app::started 1
+    ::aiden::app::tick
+    set ::aiden::app::hold_timer [after 1500 {error stale}]
+    set ::fixture::screen settings_1
+    ::aiden::app::visibility_changed aiden_home settings_1
+    ::aiden::app::tick
+    set hidden [list [::fixture::poll_count] $::aiden::app::hold_timer]
+    set ::fixture::screen aiden_home
+    ::aiden::app::visibility_changed
+    ::aiden::app::visibility_changed
+    list $hidden [::fixture::poll_count]
+} -cleanup {::aiden::app::pause} -result {{0 {}} 1}
+
 file delete -force $::aiden::root
 cleanupTests

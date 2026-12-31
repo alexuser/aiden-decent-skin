@@ -72,27 +72,24 @@ proc ::aiden::app::boot {} {
     variable started
     if {$started} {return}
     if {[catch {
-        ::aiden::recipe::configure -profile_dir [file join [homedir] profiles] \
+        ::aiden::recipe::configure -profile_dir [file join [data_directory] profiles] \
             -state_file [file join $::aiden::root recipe-state.tcl]
         ::aiden::modes::configure -state_file [file join $::aiden::root workflow-state.tcl]
         ::aiden::modes::workflow load
-        ::aiden::core::install_event_hooks
+        ::aiden::core::install_event_hooks 0
         ::aiden::lifecycle::reset
         sync_workflow
         ::aiden::ui::mount
-        ::aiden::ui::mount_native_return off
         ::aiden::ui::mount_native_return saver
         foreach page {ghc_espresso ghc_steam ghc_flush ghc_hotwater} {
             ::aiden::ui::mount_pending_stop $page
         }
         ::aiden::ui::set_reduced_motion [file exists [file join $::aiden::root reduce-motion]]
-        if {[namespace which -command ::aiden::app::native_state_change] eq {}} {
-            rename ::skins_page_change_due_to_de1_state_change ::aiden::app::native_state_change
-            proc ::skins_page_change_due_to_de1_state_change {state} {::aiden::app::state_change $state}
-        }
+        # Use de1app's designated skin callback. Never rename native handlers.
+        proc ::skins_page_change_due_to_de1_state_change {state} {::aiden::app::state_change $state}
         set started 1
         ::aiden::ui::show aiden_home
-        tick
+        visibility_changed
         set fd [open [file join $::aiden::root boot-ok.txt] w]
         puts $fd {Aiden 0.1.0 native UI mounted; hardware commands require explicit user actions.}
         close $fd
@@ -105,8 +102,7 @@ proc ::aiden::app::boot {} {
         if {[info exists ::aiden::standalone] && $::aiden::standalone &&
                 [namespace which -command ::aiden::distribution::boot_failure] ne {}} {
             set started 0
-            variable timer
-            if {$timer ne {}} {after cancel $timer; set timer {}}
+            pause
             ::aiden::distribution::boot_failure $problem $options
         }
     }
@@ -115,8 +111,8 @@ proc ::aiden::app::boot {} {
 proc ::aiden::app::state_change {state} {
     variable native_view
     set previous [::dui page current]
-    # Always retain Decent/DSx2's existing state processing and safety screens.
-    ::aiden::app::native_state_change $state
+    # Always retain Decent's existing state processing and safety screens.
+    ::page_change_due_to_de1_state_change $state
     if {$state ne "Idle"} {cancel_drafts}
     if {!$native_view && [string match ghc_* $previous] && $state eq "Idle" &&
             [get [::aiden::core::snapshot] pending] eq "start"} {
@@ -129,6 +125,7 @@ proc ::aiden::app::state_change {state} {
         return
     }
     if {!$native_view && ([string match aiden_* $previous] || [string match ghc_* $previous]) && \
+        ([::dui page current] in {off espresso steam water hotwaterrinse saver} || [string match aiden_* [::dui page current]] || [string match ghc_* [::dui page current]]) && \
         $state in {Idle Espresso Steam HotWater HotWaterRinse Sleep GoingToSleep}} {
         ::aiden::ui::show aiden_home
     }
@@ -221,7 +218,33 @@ proc ::aiden::app::record_status {snapshot} {
     }
 }
 
+proc ::aiden::app::visible {} {
+    set page [::dui page current]
+    return [expr {[string match aiden_* $page] && $page ne "aiden_dependency_error"}]
+}
+
+proc ::aiden::app::pause {} {
+    variable timer
+    variable hold_timer
+    foreach name {timer hold_timer} {
+        if {[set $name] ne {}} {after cancel [set $name]; set $name {}}
+    }
+    if {[llength [info commands ::aiden::core::set_transport_visible]]} {
+        ::aiden::core::set_transport_visible 0
+    }
+}
+
+# DUI sends show/hide asynchronously. Always check the live destination.
+proc ::aiden::app::visibility_changed {args} {
+    variable started
+    variable timer
+    if {!$started || ![visible]} {pause; cancel_drafts; return}
+    ::aiden::core::set_transport_visible 1
+    if {$timer eq {}} {tick}
+}
+
 proc ::aiden::app::tick {} {
+    if {![visible]} {pause; return}
     variable timer
     variable last_snapshot
     variable hold_timer
@@ -248,6 +271,7 @@ proc ::aiden::app::tick {} {
         catch {::aiden::ui::render $last_snapshot}
         catch {record_status $last_snapshot}
     }
+    if {![visible]} {pause; return}
     set interval 500
     if {[get $last_snapshot busy 0]} {set interval 100}
     set timer [after $interval ::aiden::app::tick]
@@ -293,7 +317,7 @@ proc ::aiden::app::action {name args} {
     variable mode_draft
     variable workflow_draft
     set notice {}
-    if {$name in {native original original_skin saved_setups}} {
+    if {$name in {native original original_skin}} {
         # Returning to native controls must not depend on optional recipe/mode
         # reads. The core independently checks the current machine/page state.
         if {[catch {route original} problem options]} {report $problem $options}
@@ -404,7 +428,6 @@ proc ::aiden::app::action {name args} {
             mode_cancel {::aiden::modes::cancel {*}$args; set mode_draft {}; ::aiden::ui::show aiden_home}
             workflow_select {require_page aiden_workflow; set workflow_draft [::aiden::modes::workflow begin [lindex $args 0]]}
             workflow_cancel {::aiden::modes::workflow cancel; set workflow_draft {}; ::aiden::ui::show aiden_home}
-            workflow_save {route original}
             workflow_apply {
                 require_page aiden_workflow
                 if {[get $workflow_draft id] ne [lindex $args 0]} {error {Reopen the workflow draft}}

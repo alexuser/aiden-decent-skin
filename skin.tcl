@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Aiden 0.1.0-alpha.1; independently selectable DSx2 library wrapper.
-# Derived from the GPL de1app/DSx2 loader. No dependency file is changed.
+# Standalone Aiden loader.
 set aiden_skin_root [file dirname [info script]]
 # Keep all errors inside this entry: native reset_skin also clears GHC/plugins.
 if {[catch {
@@ -12,7 +11,8 @@ if {[catch {
         catch {::aiden::distribution::failure $aiden_skin_root $aiden_startup_problem $aiden_startup_options}
     } else {
         catch {
-            set aiden_error_fd [open [file join $aiden_skin_root startup-error.txt] w]
+            file mkdir [file join [data_directory] Aiden]
+            set aiden_error_fd [open [file join [data_directory] Aiden startup-error.txt] w]
             puts $aiden_error_fd $aiden_startup_problem
             close $aiden_error_fd
         }

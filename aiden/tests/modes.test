@@ -381,13 +381,9 @@ test workflows-8 {Explicit custom preparation order and optional skips persist w
         [::aiden::modes::workflow next water] $::modes_fixture::calls
 } -result {{espresso steam water flush} flush steam water {} {}}
 
-test setups-1 {Saved beverage setup routing is broad, explicit and distinct from profile bookmarks} -setup {::modes_fixture::setup} -body {
-    set route [::aiden::modes::setup route]
-    list [dict get $route route] [dict get $route page] [dict get $route configuration_page] \
-        [dict get $route bookmark] [dict get $route auto_start] \
-        [string match {*dose*steam*hot-water*} [dict get $route scope]] \
-        [catch {::aiden::modes::setup load}] $::modes_fixture::calls
-} -result {native_home off workflow_settings 0 0 1 1 {}}
+test setups-1 {No private skin serializer or implicit native setup route} -setup {::modes_fixture::setup} -body {
+    list [info commands ::aiden::modes::setup] [catch {::aiden::modes::workflow setup}] $::modes_fixture::calls
+} -result {{} 1 {}}
 
 removeDirectory $::modes_fixture::root
 cleanupTests
