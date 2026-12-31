@@ -127,6 +127,27 @@ foreach {width height} {1920 1200 1280 800} {
         set bad
     } -result {}
 
+    test layout-$scale-apply-spacing {Apply explanations have room beside or above the controls} -body {
+        set line_height [::font metrics 18 -linespace]
+        set bad {}
+        foreach {page label apply} {
+            aiden_recipe aiden_recipe_apply_reason aiden_recipe_apply
+            aiden_profiles aiden_profiles_use_reason aiden_profiles_use
+        } {
+            lassign [::layout::rect $page $label] label_x label_y
+            lassign [::layout::rect $page ${page}_footer_line] rule_x rule_top rule_right rule_bottom
+            lassign [::layout::rect $page $apply] button_x button_y
+            set rule_gap [expr {max($label_y-$rule_bottom,$rule_top-$label_y-$line_height)}]
+            if {$rule_gap<6 || $button_y-$label_y-$line_height<6} {lappend bad $page}
+        }
+        foreach {page apply} {aiden_modes aiden_modes_apply aiden_workflow aiden_workflow_use} {
+            lassign [::layout::rect $page ${page}_apply_reason] label_x label_y
+            lassign [::layout::rect $page $apply] button_x button_y button_right button_bottom
+            if {$button_x-$label_x<20 || $label_y<=$button_y || $label_y>=$button_bottom} {lappend bad $page}
+        }
+        set bad
+    } -result {}
+
     test layout-$scale-captions {Mode captions and icons share the mode hit area} -body {
         set bad {}
         foreach mode {espresso flush steam water} {
@@ -345,6 +366,28 @@ test operation-stop-retry-1 {The Stop callback stays disabled until the screen o
     list $pending $retry [::fixture::state aiden_home aiden_start_hit] $::fixture::actions
 } -result [list [list Stopping… $::aiden::ui::palette(dim) 0] [list {Retry Stop} $::aiden::ui::palette(stop) 1] hidden stop]
 
+test operation-stop-offline-1 {A disconnected operation shows physical Stop guidance and preserves the tablet Stop target} -body {
+    ::layout::home
+    set ::fixture::actions {}
+    set active [dict replace $::aiden::ui::snapshot phase active busy 1 ready 0 \
+        stop_available 1 primary_action stop primary_enabled 1]
+    set disconnected [dict replace $active phase unknown-or-blocked connected 0 \
+        stop_warning {Connection lost. Press Stop on the machine now.}]
+    ::aiden::ui::render $disconnected
+    set label [dict get $::fixture::items aiden_home,aiden_stop_warning]
+    set surface [dict get $::fixture::items aiden_home,aiden_stop_surface]
+    set prior [list [::fixture::state aiden_home aiden_stop_warning] \
+        [dict get $::fixture::options $label -text] \
+        [dict get $::fixture::options $surface -fill] [dict get $::fixture::options $surface -outline] \
+        [::fixture::state aiden_home aiden_start_hit] [::fixture::tap aiden_home aiden_stop_hit]]
+    ::aiden::ui::render $active
+    list $prior [::fixture::state aiden_home aiden_stop_warning] \
+        [dict get $::fixture::options $surface -fill] [::fixture::tap aiden_home aiden_stop_hit] \
+        $::fixture::actions
+} -result [list [list normal {Connection lost. Press Stop on the machine now.} \
+    $::aiden::ui::palette(stop_offline) $::aiden::ui::palette(warning) hidden 1] \
+    hidden $::aiden::ui::palette(stop) 1 {stop stop}]
+
 test operation-result-1 {Settling and completed Flush use current data before restoring the retained espresso} -body {
     ::layout::home
     set ready $::aiden::ui::snapshot
@@ -415,5 +458,14 @@ test reset-sheet-1 {Cancel and duplicate confirmation cannot reset the recipe} -
     foreach action {ask cancel confirm ask confirm confirm} {::aiden::ui::reset_sheet $action}
     set ::fixture::actions
 } -result recipe_reset
+
+test active-goal-1 {Espresso target does not appear during flush, steam or water} -body {
+    set goals {}
+    foreach mode {espresso flush water steam} {
+        ::aiden::ui::render [dict create mode $mode recipe {yield 36} phase active stop_available 1]
+        lappend goals $::aiden::ui::data(target)
+    }
+    set goals
+} -result {{/ 36 g} {} {} {}}
 
 cleanupTests

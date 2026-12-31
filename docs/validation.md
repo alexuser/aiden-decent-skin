@@ -1,10 +1,9 @@
 # Validation status
 
-**0.1.0-alpha.2 is a developer preview. Live flow and Stop remain unverified.
+**0.1.0-alpha.2 is a developer preview. Normal extraction remains unverified.
 App-update survival is untested.**
 
-Isolated tablet runs disabled BLE and USB. Live Start, Stop, Stop retry,
-GHC handoff and transport timing remain unverified. Profile writes, state-file
+Isolated tablet runs disabled BLE and USB. See the attended test below for live operation limits. Profile writes, state-file
 recovery and full rollback also need tests on the installed app.
 
 Set `AIDEN_NATIVE_REFERENCE` to the nightly directory containing
@@ -124,3 +123,29 @@ the selected tab. Native espresso and group-head pages had no Aiden
 refresh timer or execution traces. DSx2 reconnected to the DE1 and scale
 after cleanup. The graph rounding fix and refreshed chooser thumbnails
 postdate this tablet run.
+
+## Attended checks on 92819f6
+
+The Samsung ran a temporary copy of nightly 1.46.1.329 with Bluetooth on.
+All 1,423 installed skin files matched the package built from `92819f6`.
+The machine reported Idle and Ready. Aiden tracked a cup on the scale.
+Opening Profiles and tapping Cancel preserved the selected profile.
+
+The operator tested espresso without a portafilter, flush, hot water and
+steam. The operator stopped the operations early. The app observed each
+mode and the return to Idle. The operator confirmed both tablet Stop
+and group-head Stop during the flush checks. One logged flush Stop
+request preceded the Idle event by 146 ms. This single observation does
+not establish a transport timing guarantee.
+
+The first interrupted espresso produced a History v2 record. The temporary
+installation lacked the legacy history directory. After the tester created
+that directory, a second interrupted espresso produced both file formats.
+The native History page listed both entries. These test records were in
+the disposable app only.
+
+This run did not test extraction with coffee, automatic stopping at target
+weight, recovery from an unacknowledged Stop, or an app update. Do not
+interrupt Bluetooth during flow to force a retry. Later changes to the
+disconnect warning, navigation, chart labels and sheet layout need their
+own device check.

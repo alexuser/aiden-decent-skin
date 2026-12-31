@@ -45,11 +45,12 @@ namespace eval ::aiden::ui {
         background #0C171E panel #172A34 inset #10212B raised #203841
         outline #36515D selected #223D40 mint #8AF6D6 flow #6DB9FF
         text #F4F8FA white #F4F8FA soft #B7CBD6 muted #8DA6B6 dim #547080
-        dark #10382E stop #FA544B stop_outline #FFA18F warning #E4BA76
+        dark #10382E stop #FA544B stop_offline #9C302C stop_outline #FFA18F warning #E4BA76
     }
     array set data {
         profile_title {Choose a profile} recipe_line {Recipe unavailable}
         status {Machine state unknown} note {} note_tone problem timer {—} weight {—} target {— g}
+        stop_warning {}
         temperature {— °C} idle_weight {— g} pressure {—} flow {—}
         last_title {No shot in this session} result_profile_title {No shot in this session} result_line {No shot in this session}
         result_state {} mode_title Espresso mode_values {} mode_hint {}
@@ -257,7 +258,9 @@ proc ::aiden::ui::sheet {page title subtitle {wide 0}} {
     line $page ${page}_header_line $x [expr {$y+247}] $x1 [expr {$y+249}]
     # Mode hints occupy the space used by the divider on other sheets.
     if {$page ne "aiden_modes"} {
-        line $page ${page}_footer_line $x [expr {$y1-184}] $x1 [expr {$y1-182}]
+        set footer_y [expr {$y1-184}]
+        if {$page eq {aiden_profiles}} {set footer_y [expr {$y1-158}]}
+        line $page ${page}_footer_line $x $footer_y $x1 [expr {$footer_y+2}]
     }
     icon_button $page ${page}_close [expr {$x1-144}] [expr {$y+63}] 78 x [list ::aiden::ui::cancel $page]
 }
@@ -372,6 +375,8 @@ proc ::aiden::ui::mount_home {} {
     hit $page aiden_mode_settings_hit 1482 835 674 120 [list ::aiden::ui::open_mode_settings] aiden_mode_context
     label $page aiden_next_hint 1505 996 mode_hint 22 muted 650 regular aiden_mode_context
     icon_button $page aiden_skip_hit 2262 956 132 advance [list ::aiden::ui::dispatch next] aiden_skip
+    panel $page aiden_stop_warning_panel 2190 710 2490 1138 inset 28 aiden_stop_warning_group
+    label $page aiden_stop_warning 2212 742 stop_warning 24 warning 256 bold aiden_stop_warning_group
     label $page aiden_stage_name 2208 933 stage_name 17 muted 260 regular aiden_stage
     icon $page aiden_stage_icon 2327 1048 advance 72 soft aiden_stage
     hit $page aiden_stage_hit 2192 920 270 197 [list ::aiden::ui::dispatch advance] aiden_stage
@@ -430,7 +435,7 @@ proc ::aiden::ui::mount_recipe {} {
     variable widgets
     variable palette
     set page aiden_recipe
-    sheet $page Recipe {Wait for Ready to apply recipe changes.}
+    sheet $page Recipe {Adjust dose, yield, temperature or ratio.}
     set i 0
     foreach {field title unit} {dose Dose g yield Yield g temperature Temperature °C} {
         set x [expr {1035+$i*451}]
@@ -458,33 +463,33 @@ proc ::aiden::ui::mount_recipe {} {
     bind $widgets(recipe,ratio) <FocusOut> [list ::aiden::ui::recipe_field_changed ratio]
     bind $widgets(recipe,ratio) <Return> {::aiden::ui::recipe_field_changed ratio; break}
     bind $widgets(recipe,ratio) <Escape> {::aiden::ui::cancel aiden_recipe; break}
-    label $page aiden_recipe_hint 1035 1018 recipe_hint 20 soft 1350 regular aiden_recipe_edit
-    label $page aiden_recipe_error 1035 1085 note 18 warning 1330
-    button $page aiden_recipe_cancel 1035 1186 195 86 Cancel [list ::aiden::ui::cancel $page] 0 aiden_recipe_edit
-    button $page aiden_recipe_reset 1536 1186 197 86 Reset [list ::aiden::ui::reset_sheet ask] 0 aiden_recipe_edit
-    button $page aiden_recipe_copy 1757 1186 256 86 {Save copy} [list ::aiden::ui::open_copy] 0 aiden_recipe_edit
-    button $page aiden_recipe_apply 2037 1186 381 86 {Use adjustments} [list ::aiden::ui::commit_recipe] 1 aiden_recipe_edit
-    label $page aiden_recipe_apply_reason 2418 1149 apply_block 18 soft 838
+    label $page aiden_recipe_hint 1035 1000 recipe_hint 20 soft 1350 regular aiden_recipe_edit
+    label $page aiden_recipe_error 1035 1063 note 18 warning 1330
+    button $page aiden_recipe_cancel 1035 1220 195 86 Cancel [list ::aiden::ui::cancel $page] 0 aiden_recipe_edit
+    button $page aiden_recipe_reset 1536 1220 197 86 Reset [list ::aiden::ui::reset_sheet ask] 0 aiden_recipe_edit
+    button $page aiden_recipe_copy 1757 1220 256 86 {Save copy} [list ::aiden::ui::open_copy] 0 aiden_recipe_edit
+    button $page aiden_recipe_apply 2037 1220 381 86 {Use adjustments} [list ::aiden::ui::commit_recipe] 1 aiden_recipe_edit
+    label $page aiden_recipe_apply_reason 2418 1161 apply_block 18 soft 838
     dui item config $page aiden_recipe_apply_reason -anchor ne -justify right
 
     text $page aiden_reset_prompt 1035 675 {Discard your dose, yield and temperature changes?} 30 soft 1290 bold aiden_reset
-    button $page aiden_reset_back 1035 1186 350 86 {Keep changes} [list ::aiden::ui::reset_sheet cancel] 0 aiden_reset
-    button $page aiden_reset_confirm 2018 1186 400 86 {Reset adjustments} [list ::aiden::ui::reset_sheet confirm] 0 aiden_reset
+    button $page aiden_reset_back 1035 1220 350 86 {Keep changes} [list ::aiden::ui::reset_sheet cancel] 0 aiden_reset
+    button $page aiden_reset_confirm 2018 1220 400 86 {Reset adjustments} [list ::aiden::ui::reset_sheet confirm] 0 aiden_reset
 
     text $page aiden_copy_label 1035 605 {Profile name} 23 muted 1200 regular aiden_copy
     set widgets(copy_name) [dui add entry $page 1062 681 -tags {aiden_copy_name aiden_copy} -canvas_width 1300 -canvas_height 107 \
         -font [font 30] -textvariable ::aiden::ui::copy_name -trim 0 -editor_page 0 -background $palette(inset) -foreground $palette(text) \
         -insertbackground $palette(mint) -relief flat -borderwidth 0 -highlightthickness 2 -highlightbackground $palette(outline) -highlightcolor $palette(mint)]
     label $page aiden_copy_hint 1035 856 copy_hint 21 soft 1290 regular aiden_copy
-    button $page aiden_copy_back 1035 1186 234 86 Back [list ::aiden::ui::close_copy] 0 aiden_copy
-    button $page aiden_copy_save 2081 1186 337 86 {Save copy} [list ::aiden::ui::commit_copy] 1 aiden_copy
+    button $page aiden_copy_back 1035 1220 234 86 Back [list ::aiden::ui::close_copy] 0 aiden_copy
+    button $page aiden_copy_save 2081 1220 337 86 {Save copy} [list ::aiden::ui::commit_copy] 1 aiden_copy
 }
 
 proc ::aiden::ui::mount_profiles {} {
     variable widgets
     variable palette
     set page aiden_profiles
-    sheet $page Profiles {Preview any profile. Wait for Ready to apply it.} 1
+    sheet $page Profiles {Preview and bookmark profiles.} 1
     text $page aiden_search_label 264 342 {Search profiles} 16 muted
     panel $page aiden_search_box 260 385 1275 483 inset 22
     set widgets(search) [dui add entry $page 290 400 -tags aiden_search -canvas_width 925 -canvas_height 68 -font [font 23] \
@@ -539,7 +544,7 @@ proc ::aiden::ui::mount_profiles {} {
     label $page aiden_preview_graph_caption 1376 925 preview_graph_caption 14 muted 850 regular {aiden_preview_signals aiden_profile_preview}
     mount_plot_pair $page preview 1375 960 860 126 18 {aiden_preview_signals aiden_profile_preview}
     label $page aiden_preview_notice 1376 1240 preview_notice 15 soft 851 regular aiden_profile_preview
-    label $page aiden_profiles_use_reason 2298 1340 profile_use_reason 18 soft 922
+    label $page aiden_profiles_use_reason 2298 1298 profile_use_reason 18 soft 922
     dui item config $page aiden_profiles_use_reason -anchor ne -justify right
     button $page aiden_profiles_native 1376 1379 404 86 {Open native profiles} [list ::aiden::ui::open_native_profiles] 0 aiden_profile_native_action
     button $page aiden_profiles_cancel 1814 1379 210 86 Cancel [list ::aiden::ui::cancel $page]
@@ -553,7 +558,7 @@ proc ::aiden::ui::mount_profiles {} {
 
 proc ::aiden::ui::mount_modes {} {
     set page aiden_modes
-    sheet $page {Mode settings} {Wait for Ready to apply settings.}
+    sheet $page {Mode settings} {Adjust the settings for this mode.}
     label $page aiden_modes_name 1035 592 modes_title 38 text 1290 bold
     for {set i 0} {$i < 4} {incr i} {
         set y [expr {744+$i*96}]
@@ -563,8 +568,8 @@ proc ::aiden::ui::mount_modes {} {
         button $page aiden_mode_field_${i}_plus 2290 [expr {$y-9}] 96 64 + [list ::aiden::ui::step_mode $i 1] 0 aiden_mode_field_$i
     }
     label $page aiden_modes_hint 1035 1124 modes_hint 18 soft 1330
-    label $page aiden_modes_apply_reason 2418 1124 modes_apply_block 18 soft 1295
-    dui item config $page aiden_modes_apply_reason -anchor ne -justify right
+    label $page aiden_modes_apply_reason 2033 1230 modes_apply_block 18 soft 728
+    dui item config $page aiden_modes_apply_reason -anchor e -justify right
     button $page aiden_modes_cancel 1035 1186 223 86 Cancel [list ::aiden::ui::cancel $page]
     button $page aiden_modes_apply 2081 1186 337 86 {Use settings} [list ::aiden::ui::commit_mode] 1
 }
@@ -624,7 +629,7 @@ proc ::aiden::ui::mount_utilities {} {
 
 proc ::aiden::ui::mount_workflow {} {
     set page aiden_workflow
-    sheet $page {Your workflow} {Wait for Ready to apply a workflow.}
+    sheet $page {Your workflow} {Choose a sequence of modes.}
     set i 0
     foreach {id title detail image} {
         espresso {Espresso only} Espresso espresso
@@ -642,8 +647,8 @@ proc ::aiden::ui::mount_workflow {} {
         incr i
     }
     label $page aiden_workflow_hint 1035 1072 workflow_hint 18 muted 1330
-    label $page aiden_workflow_apply_reason 2418 1149 apply_block 18 soft 838
-    dui item config $page aiden_workflow_apply_reason -anchor ne -justify right
+    label $page aiden_workflow_apply_reason 2017 1230 apply_block 18 soft 725
+    dui item config $page aiden_workflow_apply_reason -anchor e -justify right
     button $page aiden_workflow_cancel 1035 1186 210 86 Cancel [list ::aiden::ui::cancel $page]
     button $page aiden_workflow_use 2065 1186 353 86 {Use workflow} [list ::aiden::ui::commit_workflow] 1
 }
@@ -750,13 +755,17 @@ proc ::aiden::ui::render {snapshotDict} {
     if {$dose eq {} && $target eq {} && $temperature eq {}} {set data(recipe_line) {Recipe unavailable}}
     set data(status) [first $snapshot {status status_text stage_name} {Machine state unknown}]
     set data(note) [first $snapshot {note operation_note message error} {}]
+    set data(stop_warning) [get $snapshot stop_warning {}]
     set data(note_tone) [get $snapshot note_tone problem]
     set data(timer) [number [first $snapshot {elapsed time} {}]]
     set weight [first $snapshot {weight yield} {}]
     set quality [get $snapshot weight_quality unavailable]
     if {$quality in {unavailable missing disconnected none}} {set weight {}}
     set data(weight) [number $weight]
-    set data(target) "/ [compact $target] g"
+    set data(target) {}
+    if {[normalized_mode [get $snapshot mode espresso]] eq "espresso" && [recipe_number $target 1]} {
+        set data(target) "/ [compact $target] g"
+    }
     set data(temperature) "[number [first $snapshot {temperature water_temperature basket_temperature} {}]] °C"
     set data(pressure) [number [get $snapshot pressure {}]]
     set data(flow) [number [get $snapshot flow {}]]
@@ -853,6 +862,7 @@ proc ::aiden::ui::render_home_layout {} {
     set phase [get $snapshot phase unknown]
     set mode [normalized_mode [get $snapshot mode espresso]]
     set operating [active]
+    set warn_stop [expr {$operating && $data(stop_warning) ne {}}]
     set finished [expr {$phase in {flow-ended settling result complete}}]
     set post [expr {!$operating && !$finished && $mode ne {espresso}}]
     set live [expr {$operating || $finished}]
@@ -871,7 +881,8 @@ proc ::aiden::ui::render_home_layout {} {
     set ready [boolean $snapshot ready [expr {[get $snapshot readiness {}] eq {ready}}]]
     visibility aiden_home aiden_scale_ready [expr {!$live && !$post && $ready}]
     visibility aiden_home aiden_readiness [expr {!$live && !$post && !$ready}]
-    visibility aiden_home aiden_stage [expr {$operating && [boolean $snapshot stage_advance_available]}]
+    visibility aiden_home aiden_stage [expr {$operating && !$warn_stop && [boolean $snapshot stage_advance_available]}]
+    visibility aiden_home aiden_stop_warning_group $warn_stop
     visibility aiden_home aiden_skip [expr {$post && [boolean $snapshot can_skip]}]
     enabled aiden_home aiden_start_hit [boolean $snapshot primary_enabled]
     enabled aiden_home aiden_stop_hit [boolean $snapshot primary_enabled $operating]
@@ -889,7 +900,16 @@ proc ::aiden::ui::render_home_layout {} {
             set data(primary_name) {Retry Stop}
             set label_color $palette(warning)
         }
-        dui item config aiden_home aiden_stop_surface -fill [expr {$can_stop ? $palette(stop) : $palette(dim)}]
+        set fill [expr {$can_stop ? $palette(stop) : $palette(dim)}]
+        set outline $palette(outline)
+        set width 2
+        if {$warn_stop} {
+            if {$can_stop} {set fill $palette(stop_offline)}
+            set outline $palette(warning)
+            set width 6
+            set label_color $palette(warning)
+        }
+        dui item config aiden_home aiden_stop_surface -fill $fill -outline $outline -width $width
         dui item config aiden_home aiden_primary_name -fill $label_color
     } else {
         dui item config aiden_home aiden_primary_name -fill $palette(muted)
@@ -1050,13 +1070,15 @@ proc ::aiden::ui::profile_needs_native_editor {record} {
 proc ::aiden::ui::refresh_profile_actions {} {
     variable search_focused
     variable data
+    variable filtered
     set record [selected_record]
     set has_record [expr {$record ne {}}]
     set needs_native [profile_needs_native_editor $record]
     set machine_block [commit_block_reason]
     set data(profile_use_reason) $machine_block
     if {!$has_record} {
-        set data(profile_use_reason) {Select a profile.}
+        set data(profile_use_reason) {}
+        if {[llength $filtered] > 0} {set data(profile_use_reason) {Select a profile.}}
     } elseif {![boolean $record available 1]} {
         set data(profile_use_reason) {Profile unavailable.}
     } elseif {$needs_native} {
@@ -1066,7 +1088,7 @@ proc ::aiden::ui::refresh_profile_actions {} {
     set show_native [expr {!$search_focused && $needs_native}]
     visibility aiden_profiles aiden_profile_native_action $show_native
     if {$show_native} {enabled aiden_profiles aiden_profiles_native [expr {$machine_block eq {}}]}
-    enabled aiden_profiles aiden_profiles_use [expr {$data(profile_use_reason) eq {}}]
+    enabled aiden_profiles aiden_profiles_use [expr {$has_record && $data(profile_use_reason) eq {}}]
     visibility aiden_profiles aiden_profile_bookmark [expr {$has_record && !$search_focused}]
 }
 
@@ -1618,6 +1640,10 @@ proc ::aiden::ui::render_mode_fields {} {
         set data(mode_field_${i}_value) [string trim "[compact $value] $unit"]
         if {$key eq "water_volume" && $unit eq {}} {set data(mode_field_${i}_value) {Unavailable}}
         if {[get $field kind {}] eq {boolean} || [get $field semantics {}] in {boolean bool} || [get $field units {}] eq {boolean}} {set data(mode_field_${i}_value) [expr {[string is true -strict $value] ? {On} : {Off}}]}
+        if {$key eq "steam_disabled"} {
+            set data(mode_field_${i}_name) {Steam heater}
+            set data(mode_field_${i}_value) [expr {![string is boolean -strict $value] ? "Unavailable" : ($value ? "Off" : "On")}]
+        }
         set available [boolean $field available]
         enabled aiden_modes [list aiden_mode_field_${i}_minus aiden_mode_field_${i}_plus] $available
         if {!$available && [get $field reason] ne {}} {set data(modes_hint) [get $field reason]}

@@ -750,6 +750,10 @@ proc ::aiden::lifecycle::presentation {} {
     set phase [_phase]
     set possible [_possible_active]
     set busy [_busy]
+    set stop_warning {}
+    if {$possible && ![dict get $machine connected]} {
+        set stop_warning {Connection lost. Press Stop on the machine now.}
+    }
     set primary wait
     set enabled 0
     switch -- $phase {
@@ -840,6 +844,7 @@ proc ::aiden::lifecycle::presentation {} {
     set fresh [expr {$phase in {prepared next-mode-prepared}}]
     return [dict create phase $phase mode $mode primary_action $primary primary_enabled $enabled \
         status $status busy $busy stop_available $possible can_select_mode [expr {!$busy}] \
+        stop_warning $stop_warning \
         can_tare [expr {!$busy && [dict get $machine scale_connected] && $phase in {prepared next-mode-prepared}}] \
         elapsed $elapsed weight $weight weight_quality $weight_quality last_known_weight [dict get $data last_known_weight] \
         temperature $temperature last_known_temperature [dict get $data last_known_temperature] \

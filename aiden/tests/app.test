@@ -58,8 +58,11 @@ namespace eval ::aiden::ui {
     proc set_recipe {value} {}
 }
 proc data_directory {} {return /tmp}
-proc dui {args} {return $::fixture::screen}
-proc page_show {page} {set ::fixture::screen $page}
+proc dui {args} {
+    if {[lrange $args 0 1] eq {page load}} {set ::fixture::screen [lindex $args 2]}
+    return $::fixture::screen
+}
+proc page_show {page} {error {Unexpected user-present write through page_show}}
 proc page_change_due_to_de1_state_change {state} {lappend ::fixture::calls [list native_state $state]}
 proc reset_fixture {{state idle}} {
     if {$::aiden::app::timer ne {}} {after cancel $::aiden::app::timer}
@@ -734,6 +737,19 @@ test hidden-1 {Queued stale events cannot rearm timers on a native page} -body {
     ::aiden::app::visibility_changed
     list $hidden [::fixture::poll_count]
 } -cleanup {::aiden::app::pause} -result {{0 {}} 1}
+
+test diagnostic-1 {Repeated render errors leave the existing diagnostic alone} -body {
+    set path [file join $::aiden::root runtime-error.txt]
+    ::aiden::app::report {fixture error} {} 0
+    file mtime $path 1000000000
+    ::aiden::app::report {fixture error} {} 0
+    set untouched [expr {[file mtime $path] == 1000000000}]
+    ::aiden::app::report {different error} {} 0
+    set fd [open $path r]
+    set line [gets $fd]
+    close $fd
+    list $untouched $line
+} -result {1 {different error}}
 
 file delete -force $::aiden::root
 cleanupTests

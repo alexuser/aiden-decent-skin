@@ -43,11 +43,17 @@ proc ::aiden::app::report {problem {options {}} {show 1}} {
         set notice_text [readable_problem $problem $options]
         set notice_tone problem
     }
+    # Do not rewrite an identical diagnostic on each render failure.
+    variable last_diagnostic
+    if {![info exists ::aiden::root]} {return}
+    set diagnostic [list $::aiden::root $problem [get $options -errorinfo]]
+    if {[info exists last_diagnostic] && $last_diagnostic eq $diagnostic} {return}
     catch {
         set fd [open [file join $::aiden::root runtime-error.txt] w]
         puts $fd $problem
         if {[dict exists $options -errorinfo]} {puts $fd [dict get $options -errorinfo]}
         close $fd
+        set last_diagnostic $diagnostic
     }
 }
 
@@ -151,7 +157,7 @@ proc ::aiden::app::state_change {state} {
         # Preserve its instructions, but never replace a native warning page.
         set current [::dui page current]
         if {$current eq "off" || [string match ghc_* $current]} {
-            ::page_show $previous
+            ::dui page load $previous
         }
         return
     }

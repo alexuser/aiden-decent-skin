@@ -1,9 +1,12 @@
 # Aiden
 
-**0.1.0-alpha.2 is a developer preview. Live machine operation and updater
-survival have not been validated.**
+**0.1.0-alpha.2 is a developer preview. Normal extraction and app updates remain unverified.**
 
-The Aiden interface is in English. Native screens use the app language.
+![Aiden Profiles on a Samsung tablet](1920x1200/icon.jpg)
+
+Aiden uses English and degrees Celsius. Home does not show the tank level.
+Native screens use the app language. See [installation](docs/install.md)
+to build a developer package from source.
 
 Aiden presents a focused interface for espresso, flush, steam, and hot water.
 It uses de1app machine APIs, safety state, history, and native editors. Aiden is

@@ -3,7 +3,14 @@
 Aiden 0.1.0-alpha.2 requires a complete release package and a native de1app
 installation. It does not require DSx2. The package contains the skin wrapper,
 local file check, Aiden modules, fonts, and icons. A partial checkout is not an
-installation. Live operation and updater survival have not been validated.
+installation. Normal extraction and app updates remain unverified.
+
+To build a developer package, use a checkout of the
+[Aiden repository](https://github.com/alexuser/aiden-decent-skin) at the
+revision you intend to test. Run `python3 tools/check.py` from its root.
+After the checks pass, run `python3 tools/build-release.py`.
+The default output is `dist/Aiden-0.1.0-alpha.2.zip`.
+The packaged skin does not include the build tools.
 
 For development installation, keep the machine Idle with no pending operation.
 Close de1app. Make a local backup with the application's supported procedure.

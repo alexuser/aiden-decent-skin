@@ -233,6 +233,10 @@ proc ::dui {section args} {
                 }
             }
             set id [::fixture::register $page $tags]
+            if {$type eq {dtext}} {
+                set text_pos [lsearch -exact $args -text]
+                if {$text_pos >= 0} {dict set options $id -text [lindex $args [expr {$text_pos+1}]]}
+            }
             set pos [lsearch -exact $args -command]
             if {$pos>=0} {dict set commands "$page,$tag" [lindex $args [expr {$pos+1}]]}
             if {$type in {graph entry text}} {
@@ -304,6 +308,11 @@ assert {[llength $::fixture::pages]==9} {Not all nine native pages registered}
 set items_before [dict size $::fixture::items]
 ::aiden::ui::mount
 assert {[dict size $::fixture::items]==$items_before} {Mount is not idempotent}
+foreach page {aiden_profiles aiden_recipe aiden_modes aiden_workflow} {
+    set subtitle [lindex [dui item get $page ${page}_subheading] 0]
+    assert {![string match -nocase {*wait*ready*} [dict get $::fixture::options $subtitle -text]]} \
+        "Readiness instruction persists in the $page subtitle"
+}
 set snapshot [dict create phase ready mode espresso status Ready ready 1 primary_enabled 1 can_select_mode 1 can_tare 1 weight 0 weight_quality live \
     scale [dict create weight 0 quality live can_tare 1 state connected] recipe [dict create title {Gentle and sweet} dose 18 yield 36 temperature 88] elapsed 0 temperature 88 pressure 0 flow 0]
 ::aiden::ui::render $snapshot
@@ -363,6 +372,8 @@ foreach record $unfiltered {lappend no_favorites [dict replace $record favorite 
 assert {[dict get $::fixture::widget_text $listed] eq {No favorites yet. Tap the bookmark on a profile.}} {Empty Favorites instructions are incorrect}
 assert {[::fixture::state aiden_profiles aiden_preview_graph_caption] eq {hidden} &&
     [::fixture::state aiden_profiles aiden_profile_scroll_thumb] eq {hidden}} {An empty list retained a scrollbar or graph caption}
+assert {$::aiden::ui::data(profile_use_reason) eq {} &&
+    [::fixture::state aiden_profiles aiden_profiles_use] eq {disabled}} {An empty profile list asked for a selection or enabled Apply}
 assert {[dict get $::fixture::options $favorites_tab -fill] eq $::aiden::ui::palette(selected) &&
     [dict get $::fixture::options $all_tab -fill] eq $::aiden::ui::palette(raised)} {The active tab did not follow the empty Favorites filter}
 assert {[::fixture::state aiden_profiles aiden_preview_favorite] eq {hidden}} {An empty selection still showed the bookmark}
@@ -488,6 +499,7 @@ set fields [list [dict create key steam_flow native_key steam_flow label Flow va
 assert {[dict get $::aiden::ui::mode_draft steam_flow]==80} {Mode edit did not preserve native units}
 assert {$::aiden::ui::data(mode_field_0_value) eq {0.8 mL/s}} {Native steam flow display conversion failed}
 ::aiden::ui::step_mode 1 1
+assert {$::aiden::ui::data(mode_field_1_name) eq {Steam heater} && $::aiden::ui::data(mode_field_1_value) eq {Off}} {Disabled heater must display Off}
 assert {[dict get $::aiden::ui::mode_draft steam_disabled]==1} {Boolean mode field failed}
 ::aiden::ui::commit_mode
 assert {[lrange [lindex $::fixture::actions end] 0 1] eq {mode_apply steam}} {Mode apply missing}

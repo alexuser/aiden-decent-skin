@@ -181,7 +181,6 @@ the source. If a change is intentional, run
 - `::image`
 - `::nextpage(machine:off)`
 - `::page_change_due_to_de1_state_change`
-- `::page_show`
 - `::plugins::DYE::open`
 - `::profile::filename_from_title`
 - `::profile::read_legacy`

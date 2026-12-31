@@ -397,6 +397,22 @@ test connection-3 {An unknown connected physical state cannot turn into Ready or
         [dict get [::aiden::lifecycle::request start] accepted]
 } -result {unknown-or-blocked stop 0 0}
 
+test connection-stop-warning-1 {Connection loss warns of physical Stop without blocking a new Stop after reconnection} -setup {
+    ::lifecycle_fixture::ready
+    ::lifecycle_fixture::active
+} -body {
+    set lost [::lifecycle_fixture::active {connected 0}]
+    set attempted [::aiden::lifecycle::request stop]
+    set refused [::lifecycle_fixture::active {connected 0 request_action stop request_outcome rejected}]
+    set recovered [::lifecycle_fixture::active]
+    set retry [::aiden::lifecycle::request stop]
+    set idle [::lifecycle_fixture::ready]
+    list [dict get $lost stop_warning] [dict get $lost primary_enabled] [dict get $attempted accepted] \
+        [dict get $refused stop_warning] [dict get $recovered stop_warning] [dict get $retry accepted] \
+        [dict get $idle stop_warning] $::lifecycle_fixture::hardware_calls
+} -result [list {Connection lost. Press Stop on the machine now.} 1 1 \
+    {Connection lost. Press Stop on the machine now.} {} 1 {} {}]
+
 test ordering-1 {Lower native event sequences cannot roll a live operation back to idle} -setup {
     ::lifecycle_fixture::ready
     ::lifecycle_fixture::active {snapshot_sequence 5}
