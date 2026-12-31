@@ -39,6 +39,14 @@ launch. Before using machine actions, complete the attended checks in
 [validation](validation.md). An application update needs separate compatibility
 and data-preservation checks.
 
+## Reduce motion
+
+Close de1app. Create an empty file named `reduce-motion` in
+`[data_directory]/Aiden`. Do not add a filename extension.
+Restart de1app to disable the sheet slide animation.
+To restore the animation, close de1app, rename the file to
+`reduce-motion.off`, and restart de1app.
+
 ## Upgrade from alpha.1
 
 Back up the old `skins/Aiden/aiden/` folder privately before an update.

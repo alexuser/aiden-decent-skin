@@ -74,6 +74,8 @@ proc reset_fixture {{state idle}} {
     set ::fixture::screen aiden_home
     set ::aiden::app::native_view 0
     set ::aiden::app::notice {}
+    set ::aiden::app::notice_text {}
+    set ::aiden::app::notice_tone problem
     set native [expr {$state eq "sleep" ? "Sleep" : "Idle"}]
     set ready [expr {$state eq "idle"}]
     set ::fixture::state [dict create state $state native_state $native native_substate ready connected 1 \
@@ -415,6 +417,29 @@ test poll-pending-stop-recovery-1 {Polling failures never replay a pending Start
     list $::fixture::calls [::fixture::poll_count] \
         [dict get $::fixture::rendered phase] [dict get $::fixture::rendered primary_enabled]
 } -result {{{command start espresso} {command stop}} 1 stop-requested 0}
+
+test action-notice-1 {Copy success and failure carry separate tones and preserve technical diagnostics} -setup {
+    reset_fixture
+    proc ::aiden::recipe::save_copy {name args} {
+        if {$name eq "fail"} {dict get {} missing}
+    }
+} -body {
+    ::aiden::app::action recipe_save_copy {New recipe} {}
+    set saved $::fixture::rendered
+    ::aiden::app::action recipe_save_copy fail {}
+    set failed $::fixture::rendered
+    set fd [open [file join $::aiden::root runtime-error.txt] r]
+    set diagnostic [read $fd]
+    close $fd
+    ::aiden::app::action recipe_save_copy_cancel
+    list [dict get $saved note_tone] [dict get $saved note] \
+        [dict get $failed note_tone] [dict get $failed note] \
+        [string match {*key "missing" not known in dictionary*} $diagnostic] \
+        [dict get $::fixture::rendered note]
+} -cleanup {
+    rename ::aiden::recipe::save_copy {}
+} -result [list success {Copy saved. Your working recipe stays selected.} \
+    problem {Aiden could not complete the action.} 1 {}]
 
 test poll-ready-sample-error-1 {A failed sample removes the earlier Ready presentation} -setup {
     reset_fixture

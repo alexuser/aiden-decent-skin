@@ -7,6 +7,8 @@ namespace eval ::aiden::app {
     variable native_view 0
     variable last_snapshot {}
     variable notice {}
+    variable notice_text {}
+    variable notice_tone problem
     variable mode_draft {}
     variable workflow_draft {}
     variable last_status {}
@@ -17,9 +19,30 @@ proc ::aiden::app::get {data key {fallback {}}} {
     return $fallback
 }
 
-proc ::aiden::app::report {problem {options {}}} {
+proc ::aiden::app::readable_problem {problem options} {
+    switch -- [lindex [get $options -errorcode] 0] {
+        POSIX {return {Aiden could not access a required file or device.}}
+        TCL - ARITH {return {Aiden could not complete the action.}}
+    }
+    # Tcl 8.5 gives some interpreter errors the same NONE code as application errors.
+    switch -glob -- $problem {
+        {key * not known in dictionary} - {missing value to go with key} -
+        {invalid command name *} - {wrong # args:*} - {can't read *: no such *} {
+            return {Aiden could not complete the action.}
+        }
+    }
+    return $problem
+}
+
+proc ::aiden::app::report {problem {options {}} {show 1}} {
     variable notice
+    variable notice_text
+    variable notice_tone
     set notice $problem
+    if {$show} {
+        set notice_text [readable_problem $problem $options]
+        set notice_tone problem
+    }
     catch {
         set fd [open [file join $::aiden::root runtime-error.txt] w]
         puts $fd $problem
@@ -64,7 +87,8 @@ proc ::aiden::app::failed_snapshot {problem} {
         auto_handoff_available 0 primary_action $intent primary_enabled $enabled \
         primary_name [expr {$intent eq "stop" ? {Stop} : {Not ready}}] \
         status {Machine state unavailable} status_detail $detail readiness_detail $detail \
-        notice $problem note $problem readiness unknown weight {} weight_quality unavailable \
+        notice $problem note {Cannot verify machine state or Stop delivery.} \
+        note_tone problem readiness unknown weight {} weight_quality unavailable \
         temperature {} pressure {} flow {} elapsed {} graph {} \
         scale [dict create weight {} quality unavailable status unknown can_tare 0]]]
 }
@@ -216,8 +240,11 @@ proc ::aiden::app::sample {} {
         dict set snapshot status Sleeping
     }
     variable notice
+    variable notice_text
+    variable notice_tone
     dict set snapshot notice $notice
-    dict set snapshot note $notice
+    dict set snapshot note $notice_text
+    dict set snapshot note_tone $notice_tone
     dict set snapshot working_recipe $recipe
     dict set snapshot can_edit [expr {![get $snapshot busy 0]}]
     dict set snapshot can_wake $can_wake
@@ -303,12 +330,14 @@ proc ::aiden::app::tick {} {
     variable last_snapshot
     variable hold_timer
     variable held_result
+    variable notice_text
+    variable notice_tone
     if {$timer ne {}} {after cancel $timer; set timer {}}
     if {[catch {
         set last_snapshot [sample]
         ::aiden::ui::render $last_snapshot
         # Diagnostic I/O cannot invalidate a fresh sample or cancel its result hold.
-        if {[catch {record_status $last_snapshot} problem options]} {report $problem $options}
+        if {[catch {record_status $last_snapshot} problem options]} {report $problem $options 0}
         if {[get $last_snapshot auto_handoff_available 0]} {
             set id [get [get $last_snapshot operation_result] id]
             if {$hold_timer eq {} && $held_result ne $id} {
@@ -317,10 +346,11 @@ proc ::aiden::app::tick {} {
             }
         } elseif {$hold_timer ne {}} {after cancel $hold_timer; set hold_timer {}}
     } problem options]} {
-        report $problem $options
+        report $problem $options 0
         if {$hold_timer ne {}} {after cancel $hold_timer; set hold_timer {}}
         set last_snapshot [failed_snapshot $problem]
-        dict set last_snapshot note {Cannot verify machine state or Stop delivery.}
+        set notice_text [dict get $last_snapshot note]
+        set notice_tone problem
         # A second render handles a transient renderer error. Persistent UI
         # errors remain reported; no callback or retry sends a machine command.
         catch {::aiden::ui::render $last_snapshot}
@@ -370,10 +400,11 @@ proc ::aiden::app::dispatch_operation {intent args} {
             [get $observed pending] eq "start" && [get $options -errorcode] eq {AIDEN COMMAND NOT_DISPATCHED})} {
             dict set observed request_action $intent
             dict set observed request_outcome rejected
-            dict set observed request_reason $problem
+            set reason [readable_problem $problem $options]
+            dict set observed request_reason $reason
             if {$intent eq "advance"} {
                 dict set observed stage_advance_rejected 1
-                dict set observed stage_advance_reason $problem
+                dict set observed stage_advance_reason $reason
             }
             ::aiden::lifecycle::ingest $observed
         }
@@ -384,9 +415,13 @@ proc ::aiden::app::dispatch_operation {intent args} {
 proc ::aiden::app::action {name args} {
     variable native_view
     variable notice
+    variable notice_text
+    variable notice_tone
     variable mode_draft
     variable workflow_draft
     set notice {}
+    set notice_text {}
+    set notice_tone problem
     if {$name in {native original original_skin}} {
         # Returning to native controls must not depend on optional recipe/mode
         # reads. The core independently checks the current machine/page state.
@@ -445,6 +480,8 @@ proc ::aiden::app::action {name args} {
             recipe_save_copy {
                 ::aiden::recipe::save_copy {*}$args
                 set notice {Copy saved. Your working recipe stays selected.}
+                set notice_text $notice
+                set notice_tone success
                 ::aiden::ui::show aiden_recipe
             }
             recipe_save_copy_open - recipe_save_copy_cancel {# View owns this nested draft sheet.}

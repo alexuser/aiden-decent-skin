@@ -220,11 +220,20 @@ test wrapper-recovery-2 {Bootstrap failure uses one native include and writes on
     set p $::wrapper_fixture::probe
     set before [::wrapper_fixture::file_snapshot $fixture_skin]
     set escaped [catch {$p eval [list source [file join $fixture_skin skin.tcl]]}]
+    set recovery_colors [$p eval {
+        set fills {}
+        foreach call $::navigation_calls {
+            if {[lrange $call 0 2] ne {add dbutton aiden_dependency_error}} {continue}
+            set options [lrange $call 5 end]
+            dict set fills [dict get $options -label] [dict get $options -fill]
+        }
+        list [dict get $fills {Choose another skin}] [dict get $fills Stop]
+    }]
     list $escaped [$p eval {dict get $::aiden::distribution::status status}] \
         [$p eval {list $::fixture_loads $::physical_calls $::settings(ghc_is_installed) $::settings(enabled_plugins)}] \
         [file isfile [file join $::wrapper_fixture::data Aiden startup-error.txt]] \
-        [expr {$before eq [::wrapper_fixture::file_snapshot $fixture_skin]}]
-} -cleanup {::wrapper_fixture::cleanup} -result {0 blocked {native {} 7 {DYE SDB}} 1 1}
+        [expr {$before eq [::wrapper_fixture::file_snapshot $fixture_skin]}] $recovery_colors
+} -cleanup {::wrapper_fixture::cleanup} -result {0 blocked {native {} 7 {DYE SDB}} 1 1 {{#10382e} #9c302c}}
 
 test wrapper-recovery-3 {Late success cannot promote a failed mount} -setup {
     set fixture_skin [::wrapper_fixture::setup]
@@ -288,6 +297,15 @@ test wrapper-integration-1 {Real bootstrap keeps native off controls and an Aide
             error {Startup changed machine or native settings}
         }
         set off_adds [$p eval {set ::fixture::native_adds}]
+        set return_labels {}
+        foreach addition $off_adds {
+            if {[lindex $addition 0] ne {dbutton}} {continue}
+            set options [lrange $addition 4 end]
+            if {[dict get $options -command] eq {::aiden::app::action home}} {
+                lappend return_labels [dict get $options -label]
+            }
+        }
+        if {$return_labels ne {{Back to Aiden}}} {error {Return button label differs by off page}}
         if {$native_off} {
             if {[llength $off_adds] != 1 || \
                     [lsearch -exact [lindex $off_adds 0] aiden_native_return] < 0} {

@@ -18,6 +18,9 @@ proc ::dui {section args} {
         if {[lindex $args 0] eq {screen_size_width}} {return $::layout::width}
         if {[lindex $args 0] eq {screen_size_height}} {return $::layout::height}
     }
+    if {$section eq {font} && [lindex $args 0] eq {get}} {
+        return [lindex $args 2]
+    }
     set result [::layout::adapter $section {*}$args]
     if {$section eq {add}} {
         set type [lindex $args 0]
@@ -40,6 +43,16 @@ proc ::dui {section args} {
 }
 proc ::dui::platform::rescale_x {x} {return [expr {$x*$::layout::width/2560.0}]}
 proc ::dui::platform::rescale_y {y} {return [expr {$y*$::layout::height/1600.0}]}
+# Supply deterministic proportional metrics without loading Tk.
+proc ::font {operation size args} {
+    if {$operation eq {metrics}} {
+        return [::dui::platform::rescale_y [expr {$size*2.4}]]
+    }
+    set value [lindex $args 0]
+    set width [expr {[string length $value]+0.35*[regexp -all {W} $value]-0.6*[regexp -all {i} $value]}]
+    return [::dui::platform::rescale_x [expr {$size*$width}]]
+}
+
 proc ::.can {args} {
     if {[lindex $args 0] eq {coords}} {
         set id [lindex $args 1]
@@ -105,6 +118,28 @@ foreach {width height} {1920 1200 1280 800} {
     set ::layout::coords {}
     set scale ${width}x${height}
 
+    test layout-$scale-wide {Wide panels have equal margins within one base unit} -body {
+        set bad {}
+        foreach page {aiden_profiles aiden_utilities aiden_graph} {
+            lassign [::layout::rect $page ${page}_panel] x y right bottom
+            if {abs($x+$right-$::layout::width)>1} {lappend bad $page}
+        }
+        set bad
+    } -result {}
+
+    test layout-$scale-captions {Mode captions and icons share the mode hit area} -body {
+        set bad {}
+        foreach mode {espresso flush steam water} {
+            set tag aiden_mode_$mode
+            set target [::layout::rect aiden_home $tag]
+            foreach kind {caption icon} {
+                lassign [::layout::rect aiden_home ${tag}_$kind] x y
+                if {![::layout::contains $target $x $y]} {lappend bad ${tag}_$kind}
+            }
+        }
+        set bad
+    } -result {}
+
     test layout-$scale-1 {Short/long/short profile and recipe boundary routes stay separate} -body {
         set ::fixture::actions {}
         foreach title [list {Gentle and sweet} [string repeat LongUnbroken 14] {Gentle and sweet}] {
@@ -120,6 +155,17 @@ foreach {width height} {1920 1200 1280 800} {
         }
         set ::fixture::actions
     } -result {profiles recipe profiles recipe profiles recipe}
+
+    test layout-$scale-profile-width {Measured text width selects and restores the reserved profile space} -body {
+        set placement {}
+        foreach title [list {Gentle and sweet} [string repeat W 25] [string repeat i 35] "Gentle\nand\nsweet"] {
+            ::layout::home $title
+            set recipe_y [lindex [::layout::rect aiden_home aiden_recipe_summary] 1]
+            lappend placement [expr {$recipe_y == [::dui::platform::rescale_y 602]}]
+        }
+        set item [dict get $::fixture::items aiden_home,aiden_ready_profile]
+        list $placement [expr {[dict get $::fixture::options $item -font] < 46}]
+    } -result {{0 1 0 1} 1}
 
     test layout-$scale-2 {Every registered button target is at least 44 px and inside viewport} -body {
         set small {}; set outside {}
@@ -190,6 +236,23 @@ foreach {width height} {1920 1200 1280 800} {
         list $before $after $::fixture::actions
     } -result {{normal hidden} {hidden normal hidden} {primary stop}}
 }
+
+test notice-style-1 {Action feedback changes color when its meaning changes and preserves draft errors} -body {
+    ::layout::home
+    set snapshot $::aiden::ui::snapshot
+    set result {}
+    foreach {page tag} {aiden_home aiden_operation_note aiden_recipe aiden_recipe_error} {
+        ::aiden::ui::show $page
+        set item [dict get $::fixture::items "$page,$tag"]
+        foreach tone {success problem} {
+            ::aiden::ui::render [dict replace $snapshot note {Action feedback} note_tone $tone]
+            lappend result [dict get $::fixture::options $item -fill]
+        }
+    }
+    ::aiden::ui::set_context aiden_recipe [dict create error {Review the current recipe.}]
+    ::aiden::ui::render $snapshot
+    lappend result [dict get $::fixture::options $item -text]
+} -result {{#8AF6D6} #E4BA76 #8AF6D6 #E4BA76 {Review the current recipe.}}
 
 test navigation-utilities-1 {Home links and each Utilities tile dispatch their registered destinations} -body {
     ::layout::home

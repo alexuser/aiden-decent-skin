@@ -48,7 +48,7 @@ namespace eval ::aiden::ui {
     }
     array set data {
         profile_title {Choose a profile} recipe_line {Recipe unavailable}
-        status {Machine state unknown} note {} timer {—} weight {—} target {— g}
+        status {Machine state unknown} note {} note_tone problem timer {—} weight {—} target {— g}
         temperature {— °C} idle_weight {— g} pressure {—} flow {—}
         last_title {No shot in this session} result_profile_title {No shot in this session} result_line {No shot in this session}
         result_state {} mode_title Espresso mode_values {} mode_hint {}
@@ -60,7 +60,7 @@ namespace eval ::aiden::ui {
         scale_title Scale scale_detail {Scale state unknown} scale_reading {— g}
         scale_note {Pairing and tare use separate controls.} context_error {}
         status_title Machine status_detail {Waiting for an authoritative machine state.}
-        modes_title {Mode settings} modes_detail {} modes_hint {}
+        modes_title {Mode settings} modes_hint {}
         workflow_hint {Each physical operation needs a fresh Start.}
         dose {} yield {} temperature_draft {} ratio_draft {}
         copy_hint {Saved as a distinct profile. Your working recipe stays selected.}
@@ -113,6 +113,16 @@ proc ::aiden::ui::font {size {weight regular}} {
     set filename Inter-Regular.ttf
     if {$weight eq {bold}} {set filename Inter-SemiBold.ttf}
     if {![catch {dui font get $filename $size} value] && $value ne {}} {
+        # DUI uses different point multipliers on desktop and Android.
+        # Limit oversized line boxes without changing the global calibration.
+        if {[llength [info commands ::font]]} {
+            set limit [dui::platform::rescale_y [expr {2.3*$size}]]
+            set height [::font metrics $value -linespace]
+            if {$height > $limit && $limit > 0} {
+                set fitted [expr {max(1,round($size*$limit/$height))}]
+                set value [dui font get $filename $fitted]
+            }
+        }
         set widgets($key) $value
     } else {
         set widgets($key) [list Helvetica $size [expr {$weight eq {bold} ? {bold} : {normal}}]]
@@ -124,6 +134,7 @@ proc ::aiden::ui::dispatch {action args} {
     variable data
     if {[info commands ::aiden::app::action] eq {}} {
         set data(note) {Aiden controller is unavailable.}
+        set data(note_tone) problem
         refresh
         return 0
     }
@@ -191,10 +202,17 @@ proc ::aiden::ui::button {page tag x y width height title command {primary 0} {g
     set control_tags($page,$tag) [list $tag ${tag}-btn ${tag}-out ${tag}-lbl]
     set fill $palette(raised)
     set foreground $palette(soft)
-    if {$primary} {set fill $palette(mint); set foreground $palette(dark)}
+    set disabled_fill $palette(inset)
+    set disabled_label $palette(muted)
+    if {$primary} {
+        set fill $palette(mint)
+        set foreground $palette(dark)
+        set disabled_fill #28514B
+        set disabled_label #B0D5C9
+    }
     return [dui add dbutton $page $x $y -tags [list $tag {*}$group] -bwidth $width -bheight $height -shape round_outline -radius 22 -width 2 \
-        -fill $fill -outline $palette(outline) -disabledfill $palette(inset) -disabledoutline $palette(outline) \
-        -label $title -label_font [font 22 bold] -label_fill $foreground -label_disabledfill $palette(muted) -command $command]
+        -fill $fill -outline $palette(outline) -disabledfill $disabled_fill -disabledoutline $palette(outline) \
+        -label $title -label_font [font 22 bold] -label_fill $foreground -label_disabledfill $disabled_label -command $command]
 }
 
 proc ::aiden::ui::icon_button {page tag x y width name command {group {}}} {
@@ -211,11 +229,11 @@ proc ::aiden::ui::base {page {wide 0}} {
     variable palette
     if {$wide} {
         # The narrow left margin cannot hold the Home header or a profile.
-        text $page ${page}_brand 42 88 decent 23 text 0 bold
-        dui add shape oval $page 46 192 58 204 -tags ${page}_dot -fill $palette(mint) -outline {}
+        text $page ${page}_brand 19 88 decent 18 text 0 bold
+        dui add shape oval $page 22 165 34 177 -tags ${page}_dot -fill $palette(mint) -outline {}
     } else {
         text $page ${page}_brand 78 57 decent 36 text 0 bold
-        label $page ${page}_status 375 86 status 19 soft 440
+        label $page ${page}_status 375 86 status 21 soft 440
         dui add shape oval $page 349 93 361 105 -tags ${page}_dot -fill $palette(mint) -outline {}
     }
     text $page ${page}_signature 78 1527 {A I D E N} 12 dim 0 bold
@@ -226,13 +244,15 @@ proc ::aiden::ui::sheet {page title subtitle {wide 0}} {
     set y 278
     set x1 2484
     set y1 1330
-    if {$wide} {set x 315; set y 82; set y1 1518}
+    if {$wide} {set x 195; set x1 2364; set y 82; set y1 1518}
     base $page $wide
     panel $page ${page}_shadow [expr {$x-6}] [expr {$y+14}] [expr {$x1+6}] [expr {$y1+18}] inset 42
     panel $page ${page}_panel $x $y $x1 $y1 panel 40
     text $page ${page}_heading [expr {$x+64}] [expr {$y+56}] $title 40 text [expr {$x1-$x-200}] bold
     text $page ${page}_subheading [expr {$x+64}] [expr {$y+152}] $subtitle 21 muted [expr {$x1-$x-164}]
-    label $page ${page}_notice [expr {$x+64}] [expr {$y+205}] note 17 warning [expr {$x1-$x-164}]
+    if {$page ne {aiden_recipe}} {
+        label $page ${page}_notice [expr {$x+64}] [expr {$y+205}] note 17 warning [expr {$x1-$x-164}]
+    }
     line $page ${page}_header_line $x [expr {$y+247}] $x1 [expr {$y+249}]
     # Mode hints occupy the space used by the divider on other sheets.
     if {$page ne "aiden_modes"} {
@@ -295,11 +315,14 @@ proc ::aiden::ui::mount_home {} {
         if {$mode eq {flush}} {set name shower}
         set x [expr {911 + $i*188}]
         panel $page aiden_mode_${mode}_selected $x 62 [expr {$x+186}] 174 selected 62 [list aiden_idle aiden_mode_selected_$mode]
-        icon $page aiden_mode_${mode}_icon [expr {$x+93}] 119 $name 56 soft aiden_idle
+        icon $page aiden_mode_${mode}_icon [expr {$x+93}] 96 $name 40 soft aiden_idle
+        set caption [string totitle $mode]
+        dui add dtext $page [expr {$x+93}] 122 -tags [list aiden_mode_${mode}_caption aiden_idle] \
+            -anchor n -text $caption -font [font 18 regular] -fill $palette(soft)
         hit $page aiden_mode_$mode $x 54 186 130 [list ::aiden::ui::dispatch mode $mode] aiden_idle
         incr i
     }
-    label $page aiden_ready_profile 88 330 profile_title 64 text 1700 bold aiden_ready
+    label $page aiden_ready_profile 88 330 profile_title 64 text 1600 bold aiden_ready
     icon $page aiden_profile_chevron 1762 405 down 40 soft aiden_ready
     hit $page aiden_profile_hit 72 309 1740 176 [list ::aiden::ui::dispatch profiles] aiden_ready
     label $page aiden_recipe_summary 88 502 recipe_line 38 soft 1700 regular aiden_ready
@@ -324,7 +347,7 @@ proc ::aiden::ui::mount_home {} {
     label $page aiden_live_temperature 2265 219 temperature 30 soft 248 bold aiden_active
 
     label $page aiden_last_title 88 713 last_title 25 soft 1720 bold aiden_ready_plot
-    icon_button $page aiden_ready_graph_detail 1832 710 85 graph-options [list ::aiden::ui::dispatch graph] aiden_ready_plot
+    icon_button $page aiden_ready_graph_detail 1832 710 85 arrows-out [list ::aiden::ui::dispatch graph] aiden_ready_plot
     panel $page aiden_active_plot_panel 76 384 2175 1460 inset 30 aiden_active_plot
     icon_button $page aiden_active_graph_detail 2054 405 85 arrows-out [list ::aiden::ui::dispatch graph] aiden_active_plot
     label $page aiden_pressure_reading 1922 605 pressure 53 mint 228 bold aiden_active_plot
@@ -361,9 +384,10 @@ proc ::aiden::ui::mount_home {} {
     panel $page aiden_stop_surface 2192 1182 2462 1452 stop 48 aiden_stop
     icon $page aiden_stop_icon 2327 1317 stop 112 white aiden_stop
     hit $page aiden_stop_hit 2192 1182 270 270 [list ::aiden::ui::dispatch stop] aiden_stop
-    label $page aiden_primary_name 2194 1472 primary_name 15 muted 278 regular aiden_primary_label
-    label $page aiden_operation_note 88 1468 note 19 soft 1960
-    icon $page aiden_workflow_icon 2327 1536 espresso 40 soft
+    label $page aiden_primary_name 2194 1472 primary_name 18 soft 278 regular aiden_primary_label
+    label $page aiden_operation_note 1280 1472 note 19 warning 875 bold
+    icon $page aiden_workflow_icon 2240 1544 espresso 40 soft
+    text $page aiden_workflow_caption 2278 1522 Workflow 19 soft
     hit $page aiden_workflow_hit 2196 1493 280 83 [list ::aiden::ui::dispatch workflow]
 }
 
@@ -403,7 +427,7 @@ proc ::aiden::ui::mount_recipe {} {
     variable widgets
     variable palette
     set page aiden_recipe
-    sheet $page Recipe {Connect and wait for Ready to apply edits.}
+    sheet $page Recipe {Adjust the dose, yield or temperature for this profile.}
     set i 0
     foreach {field title unit} {dose Dose g yield Yield g temperature Temperature °C} {
         set x [expr {1035+$i*451}]
@@ -432,11 +456,13 @@ proc ::aiden::ui::mount_recipe {} {
     bind $widgets(recipe,ratio) <Return> {::aiden::ui::recipe_field_changed ratio; break}
     bind $widgets(recipe,ratio) <Escape> {::aiden::ui::cancel aiden_recipe; break}
     label $page aiden_recipe_hint 1035 1018 recipe_hint 20 soft 1350 regular aiden_recipe_edit
-    label $page aiden_recipe_error 1035 1085 recipe_error 18 warning 1330
+    label $page aiden_recipe_error 1035 1085 note 18 warning 1330
     button $page aiden_recipe_cancel 1035 1186 195 86 Cancel [list ::aiden::ui::cancel $page] 0 aiden_recipe_edit
-    icon_button $page aiden_recipe_reset 1629 1175 108 arrow-counter-clockwise [list ::aiden::ui::dispatch recipe_reset] aiden_recipe_edit
+    button $page aiden_recipe_reset 1536 1186 197 86 Reset [list ::aiden::ui::dispatch recipe_reset] 0 aiden_recipe_edit
     button $page aiden_recipe_copy 1757 1186 256 86 {Save copy} [list ::aiden::ui::open_copy] 0 aiden_recipe_edit
     button $page aiden_recipe_apply 2037 1186 381 86 {Use adjustments} [list ::aiden::ui::commit_recipe] 1 aiden_recipe_edit
+    label $page aiden_recipe_apply_reason 2418 1149 apply_block 16 muted 838
+    dui item config $page aiden_recipe_apply_reason -anchor ne -justify right
 
     text $page aiden_copy_label 1035 605 {Profile name} 23 muted 1200 regular aiden_copy
     set widgets(copy_name) [dui add entry $page 1062 681 -tags {aiden_copy_name aiden_copy} -canvas_width 1300 -canvas_height 107 \
@@ -451,19 +477,19 @@ proc ::aiden::ui::mount_profiles {} {
     variable widgets
     variable palette
     set page aiden_profiles
-    sheet $page Profiles {Browse anytime. To use a profile, connect and wait for Ready.} 1
-    panel $page aiden_search_box 380 385 1395 483 inset 22
-    set widgets(search) [dui add entry $page 410 400 -tags aiden_search -canvas_width 925 -canvas_height 68 -font [font 23] \
+    sheet $page Profiles {Search, preview and bookmark profiles.} 1
+    panel $page aiden_search_box 260 385 1275 483 inset 22
+    set widgets(search) [dui add entry $page 290 400 -tags aiden_search -canvas_width 925 -canvas_height 68 -font [font 23] \
         -textvariable ::aiden::ui::query -trim 0 -editor_page 0 -background $palette(inset) -foreground $palette(text) \
         -insertbackground $palette(mint) -relief flat -borderwidth 0 -highlightthickness 0]
     bind $widgets(search) <Escape> {::aiden::ui::cancel aiden_profiles; break}
     bind $widgets(search) <FocusIn> {::aiden::ui::search_layout 1}
     bind $widgets(search) <FocusOut> {::aiden::ui::search_layout 0}
-    icon $page aiden_search_icon 1351 435 search 40 soft
-    button $page aiden_profiles_all 380 507 510 88 All [list ::aiden::ui::filter_favorites 0]
-    button $page aiden_profiles_favorites 897 507 498 88 Favorites [list ::aiden::ui::filter_favorites 1]
-    label $page aiden_profiles_count 384 608 chooser_count 16 muted 950
-    set widgets(profiles) [dui add text $page 380 646 -tags aiden_profile_list -canvas_width 996 -canvas_height 665 -font [font 23 bold] \
+    icon $page aiden_search_icon 1231 435 search 40 soft
+    button $page aiden_profiles_all 260 507 510 88 All [list ::aiden::ui::filter_favorites 0]
+    button $page aiden_profiles_favorites 777 507 498 88 Favorites [list ::aiden::ui::filter_favorites 1]
+    label $page aiden_profiles_count 264 608 chooser_count 16 muted 950
+    set widgets(profiles) [dui add text $page 260 646 -tags aiden_profile_list -canvas_width 996 -canvas_height 665 -font [font 23 bold] \
         -wrap word -background $palette(panel) -foreground $palette(soft) -relief flat -borderwidth 0 -highlightthickness 0 \
         -padx 0 -pady 8 -spacing1 8 -spacing3 8 -cursor arrow -takefocus 1 -exportselection 0 \
         -yscrollbar 1 -yscrollbar_width 18 -yscrollbar_sliderlength 94 -yscrollbar_background $palette(panel) -yscrollbar_troughcolor $palette(inset)]
@@ -480,28 +506,32 @@ proc ::aiden::ui::mount_profiles {} {
     bind $w <Return> {break}
     bind $w <KeyPress> {break}
     $w configure -state disabled
-    panel $page aiden_preview_panel 1452 385 2417 1285 inset 29 aiden_profile_preview
-    label $page aiden_preview_type 1496 433 preview_type 19 muted 755 regular aiden_profile_preview
-    label $page aiden_preview_title 1496 486 preview_title 34 text 786 bold aiden_profile_preview
-    icon_button $page aiden_preview_favorite 2292 413 80 bookmark-simple [list ::aiden::ui::favorite_selected] aiden_profile_preview
-    set widgets(preview_description) [dui add text $page 1496 616 -tags {aiden_preview_description aiden_profile_preview} -canvas_width 862 -canvas_height 208 \
+    panel $page aiden_preview_panel 1332 385 2297 1285 inset 29 aiden_profile_preview
+    label $page aiden_preview_type 1376 433 preview_type 19 muted 472 regular aiden_profile_preview
+    label $page aiden_preview_title 1376 486 preview_title 34 text 786 bold aiden_profile_preview
+    label $page aiden_preview_favorite_label 1956 436 preview_favorite 16 soft 209 bold {aiden_profile_preview aiden_profile_bookmark}
+    icon_button $page aiden_preview_favorite 2172 413 80 bookmark-simple [list ::aiden::ui::favorite_selected] {aiden_profile_preview aiden_profile_bookmark}
+    set widgets(preview_description) [dui add text $page 1376 616 -tags {aiden_preview_description aiden_profile_preview} -canvas_width 862 \
         -font [font 19] -wrap word -background $palette(inset) -foreground $palette(soft) -relief flat -borderwidth 0 \
-        -highlightthickness 0 -padx 0 -pady 0 -cursor arrow -takefocus 1 -exportselection 0]
+        -highlightthickness 0 -padx 0 -pady 0 -spacing1 0 -spacing2 0 -spacing3 0 -cursor arrow -takefocus 1 -exportselection 0]
     bind $widgets(preview_description) <ButtonPress-1> {%W scan mark %x %y; break}
     bind $widgets(preview_description) <B1-Motion> {%W scan dragto %x %y; break}
     bind $widgets(preview_description) <MouseWheel> {%W yview scroll [expr {-(%D / 120)}] units; break}
     bind $widgets(preview_description) <KeyPress> {break}
-    $widgets(preview_description) configure -state disabled
-    label $page aiden_preview_metrics 1496 856 preview_metrics 25 soft 865 bold aiden_profile_preview
-    label $page aiden_preview_graph_caption 1496 930 preview_graph_caption 14 muted 850 regular aiden_profile_preview
-    mount_plot_pair $page preview 1495 970 860 110 41 {aiden_preview_signals aiden_profile_preview}
-    label $page aiden_preview_notice 1496 1235 preview_notice 15 soft 851 regular aiden_profile_preview
-    button $page aiden_profiles_native 1496 1379 404 86 {Open native profiles} [list ::aiden::ui::open_native_profiles] 0 aiden_profile_native_action
-    button $page aiden_profiles_cancel 1934 1379 210 86 Cancel [list ::aiden::ui::cancel $page]
-    button $page aiden_profiles_use 2168 1379 250 86 {Use profile} [list ::aiden::ui::commit_profile] 1
-    button $page aiden_profiles_clear 380 1379 194 86 Clear [list ::aiden::ui::clear_search]
-    button $page aiden_search_clear 1452 391 194 86 Clear [list ::aiden::ui::clear_search] 0 aiden_search_actions
-    button $page aiden_search_done 1750 391 668 86 Done [list ::aiden::ui::finish_search] 0 aiden_search_actions
+    $widgets(preview_description) configure -height 4 -state disabled -yscrollcommand ::aiden::ui::description_scroll
+    label $page aiden_preview_drag 1376 809 preview_drag 16 muted 862 regular aiden_profile_preview
+    label $page aiden_preview_metrics 1376 856 preview_metrics 25 soft 865 bold aiden_profile_preview
+    label $page aiden_preview_graph_caption 1376 930 preview_graph_caption 14 muted 850 regular aiden_profile_preview
+    mount_plot_pair $page preview 1375 970 860 110 41 {aiden_preview_signals aiden_profile_preview}
+    label $page aiden_preview_notice 1376 1235 preview_notice 15 soft 851 regular aiden_profile_preview
+    label $page aiden_profiles_use_reason 2298 1340 profile_use_reason 16 muted 922
+    dui item config $page aiden_profiles_use_reason -anchor ne -justify right
+    button $page aiden_profiles_native 1376 1379 404 86 {Open native profiles} [list ::aiden::ui::open_native_profiles] 0 aiden_profile_native_action
+    button $page aiden_profiles_cancel 1814 1379 210 86 Cancel [list ::aiden::ui::cancel $page]
+    button $page aiden_profiles_use 2048 1379 250 86 {Use profile} [list ::aiden::ui::commit_profile] 1
+    button $page aiden_profiles_clear 260 1379 194 86 Clear [list ::aiden::ui::clear_search]
+    button $page aiden_search_clear 1332 391 194 86 Clear [list ::aiden::ui::clear_search] 0 aiden_search_actions
+    button $page aiden_search_done 1630 391 668 86 Done [list ::aiden::ui::finish_search] 0 aiden_search_actions
     visibility $page aiden_search_actions 0
     visibility $page aiden_profile_native_action 0
 }
@@ -510,7 +540,6 @@ proc ::aiden::ui::mount_modes {} {
     set page aiden_modes
     sheet $page {Mode settings} {Prepare this mode. Use settings does not start the machine.}
     label $page aiden_modes_name 1035 592 modes_title 38 text 1290 bold
-    label $page aiden_modes_detail 1035 677 modes_detail 18 muted 1290
     for {set i 0} {$i < 4} {incr i} {
         set y [expr {744+$i*96}]
         label $page aiden_mode_field_${i}_name 1035 $y mode_field_${i}_name 23 soft 575 regular aiden_mode_field_$i
@@ -518,7 +547,9 @@ proc ::aiden::ui::mount_modes {} {
         button $page aiden_mode_field_${i}_minus 2170 [expr {$y-9}] 96 64 − [list ::aiden::ui::step_mode $i -1] 0 aiden_mode_field_$i
         button $page aiden_mode_field_${i}_plus 2290 [expr {$y-9}] 96 64 + [list ::aiden::ui::step_mode $i 1] 0 aiden_mode_field_$i
     }
-    label $page aiden_modes_hint 1035 1124 modes_hint 16 muted 1330
+    label $page aiden_modes_hint 1035 1124 modes_hint 18 soft 1330
+    label $page aiden_modes_apply_reason 2418 1124 modes_apply_block 16 muted 1295
+    dui item config $page aiden_modes_apply_reason -anchor ne -justify right
     button $page aiden_modes_cancel 1035 1186 223 86 Cancel [list ::aiden::ui::cancel $page]
     button $page aiden_modes_apply 2081 1186 337 86 {Use settings} [list ::aiden::ui::commit_mode] 1
 }
@@ -552,11 +583,11 @@ proc ::aiden::ui::mount_utilities {} {
     sheet $page Utilities {The essentials stay close. Deeper controls stay here.} 1
     set entries {
         {water Cleaning {Flush, descale and care} maintenance}
-        {graph-options Calibration {Machine and scale settings} calibration}
-        {scale Devices {Machine and scale connections} devices}
+        {thermometer Calibration {Machine and scale settings} calibration}
+        {link Devices {Machine and scale connections} devices}
         {history History {Shots, comparisons and notes} history}
         {bookmark-simple {Workflows} {Choose a mode sequence} workflow}
-        {graph-options {Advanced profiles} {Compatible native profile editor} advanced}
+        {espresso {Advanced profiles} {Compatible native profile editor} advanced}
         {gear-six Extensions {Journal and sharing preferences} extensions}
         {moon Sleep {Put the machine to sleep} sleep}
         {back {Skin chooser} {Open the Decent skin menu} original_skin}
@@ -564,7 +595,7 @@ proc ::aiden::ui::mount_utilities {} {
     set i 0
     foreach row $entries {
         lassign $row image title detail action
-        set x [expr {380+($i%3)*690}]
+        set x [expr {260+($i%3)*690}]
         set y [expr {408+($i/3)*283}]
         panel $page aiden_utility_${i}_panel $x $y [expr {$x+657}] [expr {$y+253}] inset 27
         icon $page aiden_utility_${i}_icon [expr {$x+72}] [expr {$y+67}] $image 72 soft
@@ -573,7 +604,7 @@ proc ::aiden::ui::mount_utilities {} {
         hit $page aiden_utility_$i $x $y 657 253 [list ::aiden::ui::dispatch $action]
         incr i
     }
-    button $page aiden_utilities_done 2156 1379 261 86 Done [list ::aiden::ui::cancel $page]
+    button $page aiden_utilities_done 2036 1379 261 86 Done [list ::aiden::ui::cancel $page]
 }
 
 proc ::aiden::ui::mount_workflow {} {
@@ -596,6 +627,8 @@ proc ::aiden::ui::mount_workflow {} {
         incr i
     }
     label $page aiden_workflow_hint 1035 1072 workflow_hint 18 muted 1330
+    label $page aiden_workflow_apply_reason 2418 1149 apply_block 16 muted 838
+    dui item config $page aiden_workflow_apply_reason -anchor ne -justify right
     button $page aiden_workflow_cancel 1035 1186 210 86 Cancel [list ::aiden::ui::cancel $page]
     button $page aiden_workflow_use 2065 1186 353 86 {Use workflow} [list ::aiden::ui::commit_workflow] 1
 }
@@ -605,14 +638,26 @@ proc ::aiden::ui::refresh {} {
     variable current_page
     variable dynamic
     variable data
-    variable rendered_text
+    variable palette
+    variable rendered_options
     if {!$mounted} {return}
     foreach item [array names dynamic "$current_page,*"] {
         lassign [split $item ,] page tag
         set key $dynamic($item)
-        if {[info exists rendered_text($item)] && $rendered_text($item) eq $data($key)} {continue}
-        dui item config $page $tag -text $data($key)
-        set rendered_text($item) $data($key)
+        set value $data($key)
+        set options [list -text $value]
+        if {$key eq {note}} {
+            set tone warning
+            if {$page eq {aiden_recipe} && $value eq {}} {
+                set options [list -text $data(recipe_error)]
+            } elseif {$data(note_tone) eq {success}} {
+                set tone mint
+            }
+            lappend options -fill $palette($tone)
+        }
+        if {[info exists rendered_options($item)] && $rendered_options($item) eq $options} {continue}
+        dui item config $page $tag {*}$options
+        set rendered_options($item) $options
     }
 }
 
@@ -684,6 +729,7 @@ proc ::aiden::ui::render {snapshotDict} {
     if {$dose eq {} && $target eq {} && $temperature eq {}} {set data(recipe_line) {Recipe unavailable}}
     set data(status) [first $snapshot {status status_text stage_name} {Machine state unknown}]
     set data(note) [first $snapshot {note operation_note message error} {}]
+    set data(note_tone) [get $snapshot note_tone problem]
     set data(timer) [number [first $snapshot {elapsed time} {}]]
     set weight [first $snapshot {weight yield} {}]
     set quality [get $snapshot weight_quality unavailable]
@@ -768,8 +814,9 @@ proc ::aiden::ui::render {snapshotDict} {
         enabled aiden_status aiden_status_devices [boolean $snapshot can_devices]
         enabled aiden_status aiden_status_recovery [boolean $snapshot can_recover]
         refresh_profile_actions
+        set data(apply_block) [commit_block_reason]
         enabled aiden_recipe {aiden_recipe_apply aiden_recipe_copy aiden_copy_save aiden_recipe_reset} [commit_allowed]
-        enabled aiden_modes aiden_modes_apply [expr {[boolean $::aiden::ui::mode_schema editable] && [commit_allowed]}]
+        refresh_mode_apply
         enabled aiden_workflow aiden_workflow_use [commit_allowed]
         refresh
     }
@@ -840,15 +887,19 @@ proc ::aiden::ui::render_home_layout {} {
         dui item config aiden_home aiden_start_core -fill #203D3F -outline #416865
     }
     replace_icon aiden_home aiden_play_icon $primary_icon 112 $primary_tone 
-    if {[string length $data(profile_title)] > 28} {
-        dui item config aiden_home aiden_ready_profile -font [fit_font $data(profile_title) 1700 244 46 26]
-        # Two wrapped title lines have a reserved vertical band.
-        move_item aiden_home aiden_profile_hit 72 309 1812 539
+    set profile_font [font 64 bold]
+    set title_width [dui::platform::rescale_x 1600]
+    set single_line [expr {[info commands ::font] ne {} && [string first "\n" $data(profile_title)] < 0 &&
+        [::font measure $profile_font $data(profile_title)] <= $title_width}]
+    if {!$single_line} {
+        dui item config aiden_home aiden_ready_profile -font [fit_font $data(profile_title) 1600 244 46 26]
+        # Reserve a vertical band for wrapped text and keep it inside the hit area.
+        move_item aiden_home aiden_profile_hit 72 309 1812 580
         move_item aiden_home aiden_recipe_summary 88 602
         move_item aiden_home aiden_recipe_icon 1734 646
         move_item aiden_home aiden_recipe_hit 72 590 1782 701
     } else {
-        dui item config aiden_home aiden_ready_profile -font [font 64 bold]
+        dui item config aiden_home aiden_ready_profile -font $profile_font
         move_item aiden_home aiden_profile_hit 72 309 1812 485
         move_item aiden_home aiden_recipe_summary 88 502
         move_item aiden_home aiden_recipe_icon 1734 545
@@ -963,13 +1014,40 @@ proc ::aiden::ui::profile_needs_native_editor {record} {
 
 proc ::aiden::ui::refresh_profile_actions {} {
     variable search_focused
+    variable data
     set record [selected_record]
-    set can_commit [commit_allowed]
-    set show_native [expr {!$search_focused && [profile_needs_native_editor $record]}]
+    set has_record [expr {$record ne {}}]
+    set needs_native [profile_needs_native_editor $record]
+    set machine_block [commit_block_reason]
+    set data(profile_use_reason) $machine_block
+    if {!$has_record} {
+        set data(profile_use_reason) {Select a profile.}
+    } elseif {![boolean $record available 1]} {
+        set data(profile_use_reason) {Profile unavailable.}
+    } elseif {$needs_native} {
+        set data(profile_use_reason) {Needs the native editor.}
+        if {$machine_block ne {}} {set data(profile_use_reason) "Native editor: $machine_block"}
+    }
+    set show_native [expr {!$search_focused && $needs_native}]
     visibility aiden_profiles aiden_profile_native_action $show_native
-    if {$show_native} {enabled aiden_profiles aiden_profiles_native $can_commit}
-    enabled aiden_profiles aiden_profiles_use [expr {$can_commit && $record ne {} &&
-        [boolean $record available 1] && [boolean $record applyable 1]}]
+    if {$show_native} {enabled aiden_profiles aiden_profiles_native [expr {$machine_block eq {}}]}
+    enabled aiden_profiles aiden_profiles_use [expr {$data(profile_use_reason) eq {}}]
+    visibility aiden_profiles aiden_profile_bookmark [expr {$has_record && !$search_focused}]
+}
+
+proc ::aiden::ui::render_profile_bookmark {record} {
+    variable data
+    variable palette
+    set data(preview_favorite) Bookmark
+    set ring panel
+    set tone soft
+    if {[boolean $record favorite]} {
+        set data(preview_favorite) Bookmarked
+        set ring mint
+        set tone dark
+    }
+    dui item config aiden_profiles aiden_preview_favorite_ring -fill $palette($ring)
+    replace_icon aiden_profiles aiden_preview_favorite_icon bookmark-simple 56 $tone
 }
 
 proc ::aiden::ui::open_native_profiles {} {
@@ -1165,6 +1243,38 @@ proc ::aiden::ui::search_layout {focused} {
         if {$graph eq {}} {set graph [profile_graph $record]}
         visibility aiden_profiles aiden_preview_signals [expr {$graph ne {}}]
     }
+    refresh
+}
+
+proc ::aiden::ui::description_scroll {first last} {
+    variable data
+    set cue {}
+    if {$last < 1.0} {set cue {Drag for more}}
+    if {[info exists data(preview_drag)] && $data(preview_drag) eq $cue} {return}
+    set data(preview_drag) $cue
+    refresh
+}
+
+proc ::aiden::ui::profile_measurements {record include_temperature} {
+    set values {}
+    foreach {key units} {dose { g in} yield { g out} temperature °C} {
+        if {$key eq {temperature} && !$include_temperature} {continue}
+        set value [compact [get $record $key]]
+        if {$value ne {—}} {lappend values "$value$units"}
+    }
+    return $values
+}
+
+proc ::aiden::ui::profile_bookmark_badge {} {
+    variable widgets
+    variable directory
+    if {![info exists widgets(profile_bookmark_badge)]} {
+        set resolution [dui cget screen_size_width]x[dui cget screen_size_height]
+        set asset [file join $directory ui-assets $resolution bookmark-simple-mint-40.png]
+        if {![file exists $asset]} {return {}}
+        set widgets(profile_bookmark_badge) [::image create photo -file $asset]
+    }
+    return $widgets(profile_bookmark_badge)
 }
 
 proc ::aiden::ui::render_catalog {} {
@@ -1180,17 +1290,21 @@ proc ::aiden::ui::render_catalog {} {
     variable gesture
     # A rebuilt row may identify a different profile at the same coordinates.
     unset -nocomplain gesture(profile)
+    set query_text [string trim $query]
+    set query_lower [string tolower $query_text]
     set filtered {}
     foreach record $catalog {
         if {$favorites_only && ![boolean $record favorite]} {continue}
         set title [first $record {title fullname name} {Unnamed profile}]
-        if {$query ne {} && [string first [string tolower $query] [string tolower "$title [get $record description]"]] < 0} {continue}
+        if {$query_text ne {} && [string first $query_lower [string tolower "$title [get $record description]"]] < 0} {continue}
         lappend filtered $record
     }
     set selection_visible 0
     foreach record $filtered {if {[get $record id] eq $selected_id} {set selection_visible 1; break}}
     if {!$selection_visible} {set selected_id {}}
-    set data(chooser_count) "[llength $filtered] profiles · Drag to scroll"
+    set count [llength $filtered]
+    set data(chooser_count) "$count profiles"
+    if {$count == 1} {set data(chooser_count) {1 profile}}
     if {!$mounted || ![info exists widgets(profiles)]} {return}
     set w $widgets(profiles)
     set previous [$w yview]
@@ -1201,35 +1315,53 @@ proc ::aiden::ui::render_catalog {} {
         set tag aiden_row_$row
         set title [first $record {title fullname name} {Unnamed profile}]
         set identity [get $record id]
-        set marker {}
-        if {[boolean $record current]} {append marker {  · Current}}
+        set start [$w index end-1c]
         $w insert end "$title\n" $tag
-        set metadata "[get $record type Profile] · [compact [get $record dose]] g → [compact [get $record yield]] g"
+        set metadata [join [list [get $record type Profile] {*}[profile_measurements $record 0]] { · }]
         if {[profile_needs_native_editor $record]} {set metadata {Needs native editor}}
         if {![boolean $record available 1]} {set metadata {Unavailable profile}}
-        if {$marker ne {}} {append metadata $marker}
-        $w insert end "$metadata\n" [list $tag metadata]
+        if {[boolean $record current]} {append metadata { · Current}}
+        $w insert end $metadata [list $tag metadata]
+        if {[boolean $record favorite]} {
+            set badge [profile_bookmark_badge]
+            if {$badge ne {}} {
+                $w insert end {  } [list $tag metadata]
+                $w image create end -image $badge -align center
+            } else {
+                $w insert end { · Favorite} [list $tag metadata]
+            }
+        }
+        $w insert end "\n" [list $tag metadata]
+        $w tag add $tag $start end-1c
         set fill $palette(panel)
         set text $palette(soft)
         if {$identity eq $selected_id} {set fill $palette(selected); set text $palette(mint)}
         $w tag configure $tag -lmargin1 12 -lmargin2 12 -rmargin 20 -background $fill -foreground $text
         incr row
     }
-    if {$row == 0} {$w insert end {No profiles match. Try a shorter name or All.}}
+    if {$row == 0} {
+        set message {No profiles found.}
+        if {$query_text ne {}} {
+            set message "No profile matches “$query_text”."
+        } elseif {$favorites_only} {
+            set message {No favorites yet. Tap the bookmark on a profile.}
+        }
+        $w insert end $message metadata
+    }
     $w configure -state disabled
     $w yview moveto [lindex $previous 0]
     set record [selected_record]
     if {$record eq {}} {
-        set data(preview_title) {Select a profile}
+        set data(preview_title) {No profile selected}
         set data(preview_type) {}
-        set data(preview_description) {Tap a full name to inspect the native profile.}
+        set data(preview_description) {}
         set data(preview_metrics) {}
-        set data(preview_notice) {Preview only · no changes applied}
+        set data(preview_notice) {}
     } else {
         set data(preview_title) [first $record {title fullname name} {Unnamed profile}]
         set data(preview_type) [get $record type Profile]
         set data(preview_description) [get $record description {}]
-        set data(preview_metrics) "[compact [get $record dose]] g in    [compact [get $record yield]] g out    [compact [get $record temperature]]°C"
+        set data(preview_metrics) [join [profile_measurements $record 1] {    }]
         set data(preview_notice) {Preview only · no changes applied}
         if {[boolean $record current]} {set data(preview_notice) {Current profile · existing adjustments stay in place}}
         if {![boolean $record available 1] || ![boolean $record applyable 1]} {
@@ -1238,9 +1370,8 @@ proc ::aiden::ui::render_catalog {} {
             set data(preview_notice) {Choose this profile in the native browser.}
             if {![boolean $record available 1]} {set data(preview_notice) {Profile unavailable · details above}}
         }
-        set graph [get $record graph {}]
-        if {$graph eq {}} {set graph [profile_graph $record]}
     }
+    if {$record ne {}} {render_profile_bookmark $record}
     set graph [get $record graph {}]
     if {$graph eq {}} {set graph [profile_graph $record]}
     if {$graph ne {}} {set_graph $graph preview}
@@ -1335,7 +1466,10 @@ proc ::aiden::ui::commit_profile {} {
 
 proc ::aiden::ui::favorite_selected {} {
     variable selected_id
-    if {$selected_id ne {}} {dispatch profile_favorite $selected_id}
+    variable search_focused
+    if {[profile_view_visible] && !$search_focused && [selected_record] ne {}} {
+        dispatch profile_favorite $selected_id
+    }
 }
 
 proc ::aiden::ui::set_mode_settings {mode settingsDict} {
@@ -1355,14 +1489,8 @@ proc ::aiden::ui::render_mode_fields {} {
     variable mode_draft
     variable editing_mode
     variable data
-    variable snapshot
     set data(modes_title) [get $mode_schema title [mode_name $editing_mode]]
-    set data(modes_detail) [get $mode_schema reason {}]
     set data(modes_hint) [get $mode_schema hint {Values apply only to this mode.}]
-    if {$data(modes_detail) eq {Settings require a connected, verified idle machine with no pending operation}} {
-        set data(modes_detail) {Wait for the machine to be ready before applying changes.}
-        if {![boolean $snapshot connected]} {set data(modes_detail) {Connect the machine to apply changes.}}
-    }
     if {$editing_mode eq {steam}} {set data(modes_hint) {Heater setpoint only; milk temperature is not measured. At 134 °C the heater is off.}}
     if {!$mounted} {return}
     set fields [get $mode_schema fields {}]
@@ -1386,8 +1514,24 @@ proc ::aiden::ui::render_mode_fields {} {
         enabled aiden_modes [list aiden_mode_field_${i}_minus aiden_mode_field_${i}_plus] $available
         if {!$available && [get $field reason] ne {}} {set data(modes_hint) [get $field reason]}
     }
-    enabled aiden_modes aiden_modes_apply [expr {[boolean $mode_schema editable [expr {[llength $fields]>0}]] && [commit_allowed]}]
+    refresh_mode_apply
     refresh
+}
+
+proc ::aiden::ui::refresh_mode_apply {} {
+    variable mode_schema
+    variable data
+    set editable [boolean $mode_schema editable [expr {[llength [get $mode_schema fields]] > 0}]]
+    set reason [commit_block_reason]
+    if {$reason eq {} && !$editable} {
+        set reason [first $mode_schema {reason} {Mode settings are unavailable.}]
+        if {$reason eq {Settings require a connected, verified idle machine with no pending operation}} {
+            set reason {Reopen Mode settings to edit.}
+        }
+    }
+    set data(modes_apply_block) $reason
+    visibility aiden_modes aiden_modes_hint [expr {$reason eq {}}]
+    enabled aiden_modes aiden_modes_apply [expr {$reason eq {}}]
 }
 
 proc ::aiden::ui::step_mode {index direction} {
@@ -1587,7 +1731,7 @@ proc ::aiden::ui::mount_native_return {{page off}} {
         if {![::aiden::core::native_page_exists $page]} {return 0}
     } elseif {![dui page exists $page]} {return 0}
     if {[info exists widgets(native_return,$page)]} {return 1}
-    set widgets(native_return,$page) [button $page aiden_native_return 1800 12 250 85 Aiden [list ::aiden::ui::dispatch home]]
+    set widgets(native_return,$page) [button $page aiden_native_return 1800 12 360 88 {Back to Aiden} [list ::aiden::ui::dispatch home]]
     return 1
 }
 
@@ -1602,6 +1746,18 @@ proc ::aiden::ui::commit_allowed {} {
     if {[dict exists $snapshot editable]} {return [boolean $snapshot editable]}
     if {[dict exists $snapshot connected]} {return [expr {[boolean $snapshot connected] && [boolean $snapshot ready]}]}
     return 1
+}
+
+proc ::aiden::ui::commit_block_reason {} {
+    variable snapshot
+    if {[commit_allowed]} {return {}}
+    if {[active] || [boolean $snapshot busy]} {return {An operation is in progress.}}
+    if {[dict exists $snapshot connected] && ![boolean $snapshot connected]} {return {Connect the machine.}}
+    if {[get $snapshot native_state] eq {Sleep} || [get $snapshot readiness] in {sleep sleeping}} {
+        return {Machine is asleep.}
+    }
+    if {[get $snapshot native_substate] in {heating {final heating} stabilising}} {return {Machine is heating.}}
+    return {Wait for the machine to be ready.}
 }
 
 # Native widget options can be changed by the host theme when a page is shown.
@@ -1639,19 +1795,22 @@ proc ::aiden::ui::fit_font {value width height preferred minimum} {
     if {[info commands ::font] eq {}} {return $chosen}
     for {set size $preferred} {$size>=$minimum} {incr size -2} {
         set chosen [font $size bold]
-        set lines 1
-        set line {}
-        foreach word [split $value] {
-            set trial [string trim "$line $word"]
-            if {[::font measure $chosen $trial]>$width && $line ne {}} {incr lines; set line {}}
-            if {[::font measure $chosen $word]>$width} {
-                # Tk wraps an unbroken filename by character, too. Account for
-                # those lines instead of treating an over-wide word as one line.
-                foreach ch [split $word {}] {
-                    if {$line ne {} && [::font measure $chosen "$line$ch"]>$width} {incr lines; set line {}}
-                    append line $ch
-                }
-            } else {set line [string trim "$line $word"]}
+        set lines 0
+        foreach paragraph [split $value "\n"] {
+            incr lines
+            set line {}
+            foreach word [split $paragraph] {
+                set trial [string trim "$line $word"]
+                if {[::font measure $chosen $trial]>$width && $line ne {}} {incr lines; set line {}}
+                if {[::font measure $chosen $word]>$width} {
+                    # Tk wraps an unbroken filename by character, too. Account for
+                    # those lines instead of treating an over-wide word as one line.
+                    foreach ch [split $word {}] {
+                        if {$line ne {} && [::font measure $chosen "$line$ch"]>$width} {incr lines; set line {}}
+                        append line $ch
+                    }
+                } else {set line [string trim "$line $word"]}
+            }
         }
         if {$lines*[::font metrics $chosen -linespace]<=$height} {break}
     }
@@ -1710,9 +1869,9 @@ proc ::aiden::ui::profile_graph {record} {
 proc ::aiden::ui::mount_graph_detail {} {
     set page aiden_graph
     sheet $page Graph {Recorded pressure and pump flow. Sensor gaps stay visible.} 1
-    label $page aiden_graph_title 380 372 last_title 26 soft 1960 bold
-    mount_plot_pair $page detail 390 438 2000 397 43 aiden_graph_signals
-    button $page aiden_graph_done 2156 1379 261 86 Done [list ::aiden::ui::cancel $page]
+    label $page aiden_graph_title 260 372 last_title 26 soft 1960 bold
+    mount_plot_pair $page detail 270 438 2000 397 43 aiden_graph_signals
+    button $page aiden_graph_done 2036 1379 261 86 Done [list ::aiden::ui::cancel $page]
 }
 
 proc ::aiden::ui::set_reduced_motion {value} {

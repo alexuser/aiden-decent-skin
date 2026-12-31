@@ -175,7 +175,10 @@ proc ::aiden::recipe::validate_numeric_data {raw} {
 proc ::aiden::recipe::validate_profile {raw profile} {
     set allowed [allowed_fields]
     dict for {key value} $raw {
-        if {$key ni $allowed} {error "Unsupported profile field '$key'; use the existing editor"}
+        if {$key ni $allowed} {
+            return -code error -errorcode [list AIDEN PROFILE UNSUPPORTED_FIELD $key] \
+                {This profile uses settings that Aiden cannot edit. Open native profiles.}
+        }
     }
     foreach key {advanced_shot_tcl profile_editor} {
         if {[string trim [get $raw $key]] ne {}} {

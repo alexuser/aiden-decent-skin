@@ -47,15 +47,15 @@ proc ::aiden::distribution::load {root} {
         dui page add off -namespace false -bg_color #10382e -bg_img {}
         dui add dtext off 1280 560 -anchor center -font_size 30 -fill #ffffff -text {Decent Espresso}
         dui add dbutton off 810 760 -bwidth 940 -bheight 170 -shape round_outline \
-            -fill #ffffff -outline #ffffff -label_fill #10382e -label {Return to Aiden} \
+            -fill #ffffff -outline #ffffff -label_fill #10382e -label {Back to Aiden} \
             -command {::aiden::app::action home}
         dui add dbutton off 810 1030 -bwidth 940 -bheight 170 -shape round_outline \
             -fill #ffffff -outline #ffffff -label_fill #10382e -label {Choose a skin} \
             -command ::aiden::distribution::choose_skin
     } else {
         # Keep native controls and add only a bounded return target.
-        dui add dbutton off 1800 12 -bwidth 250 -bheight 85 -shape round_outline \
-            -fill #10382e -outline #ffffff -label_fill #ffffff -label Aiden \
+        dui add dbutton off 1800 12 -bwidth 360 -bheight 88 -shape round_outline \
+            -fill #10382e -outline #ffffff -label_fill #ffffff -label {Back to Aiden} \
             -tags aiden_native_return -command {::aiden::app::action home}
     }
     foreach page {espresso steam water hotwaterrinse steamrinse} {
@@ -163,7 +163,7 @@ proc ::aiden::distribution::failure {root error options} {
                 uplevel #0 [list source [file join $skin_root aiden core.tcl]]
             }
             dui add dbutton aiden_dependency_error 900 1260 -bwidth 700 -bheight 130 \
-                -shape round_outline -fill #10382e -outline #10382e -label_fill #ffffff \
+                -shape round_outline -fill #9c302c -outline #9c302c -label_fill #ffffff \
                 -label {Stop} -command {catch {::aiden::core::command stop}}
         }
     }

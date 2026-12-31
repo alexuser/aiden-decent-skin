@@ -17,6 +17,8 @@ namespace eval ::fixture {
     variable vectors {}
     variable actions {}
     variable scroll_calls {}
+    variable widget_text {}
+    variable widget_images {}
     variable regression_failures {}
     variable regression_cases 0
     variable untagged 0
@@ -72,7 +74,15 @@ proc ::fixture::tap {page tag} {
 }
 proc ::fixture::widget {name args} {
     variable elements
+    variable widget_text
+    variable widget_images
     switch -- [lindex $args 0] {
+        delete {
+            dict set widget_text $name {}
+            dict set widget_images $name {}
+        }
+        insert {dict append widget_text $name [lindex $args 2]}
+        image {dict lappend widget_images $name [lindex $args 4]}
         yview {
             if {[llength $args] == 1} {return {0 1}}
             lappend ::fixture::scroll_calls $args
@@ -287,16 +297,43 @@ assert {$::aiden::ui::data(weight) eq {—}} {Missing weight rendered as zero}
 ::aiden::ui::render $snapshot
 ::aiden::ui::set_catalog [list \
     [dict create id one title {Gentle and sweet} type Pressure description Gentle dose 18 yield 36 temperature 88 available 1 current 1 favorite 0] \
-    [dict create id two title {A full long profile name with distinguishing information preserved} type Advanced description Long dose 18 yield 45 temperature 91 available 1 current 0 favorite 1] \
+    [dict create id two title {A full long profile name with distinguishing information preserved} type Advanced description Long yield 45 temperature 91 available 1 current 0 favorite 1] \
     [dict create id scripted title {Scripted profile} available 1 applyable 0 error {Scripted profile requires the native editor}] \
     [dict create id broken title {Unreadable profile} available 0 reason {Native parse failed}]]
 ::aiden::ui::show profiles
 assert {[::fixture::state aiden_profiles aiden_profiles_native] eq {hidden}} {Plain profile showed the native route}
+set listed $::aiden::ui::widgets(profiles)
+assert {[string match {*Advanced · 45 g out*} [dict get $::fixture::widget_text $listed]] &&
+    ![string match {*— g*} [dict get $::fixture::widget_text $listed]]} {Profile rows contain a placeholder for a missing dose}
+assert {[llength [dict get $::fixture::widget_images $listed]] == 1} {Favorite row did not show its bookmark}
+assert {$::aiden::ui::data(preview_favorite) eq {Bookmark}} {Unmarked profile showed the marked state}
+assert {[::fixture::tap aiden_profiles aiden_preview_favorite] &&
+    [lindex $::fixture::actions end] eq {profile_favorite one}} {Bookmark did not dispatch the selected stable ID}
+::aiden::ui::description_scroll 0.0 0.8
+assert {$::aiden::ui::data(preview_drag) eq {Drag for more}} {Overflowing description lacks a scroll cue}
+::aiden::ui::description_scroll 0.2 1.0
+assert {$::aiden::ui::data(preview_drag) eq {}} {Description kept the scroll cue at its end}
+set unfiltered $::aiden::ui::catalog
+set no_favorites {}
+foreach record $unfiltered {lappend no_favorites [dict replace $record favorite 0]}
+::aiden::ui::set_catalog $no_favorites
+::aiden::ui::filter_favorites 1
+assert {[dict get $::fixture::widget_text $listed] eq {No favorites yet. Tap the bookmark on a profile.}} {Empty Favorites instructions are incorrect}
+assert {[::fixture::state aiden_profiles aiden_preview_favorite] eq {hidden}} {An empty selection still showed the bookmark}
+::aiden::ui::filter_favorites 0
+set ::aiden::ui::query missing-name
+assert {[dict get $::fixture::widget_text $listed] eq {No profile matches “missing-name”.}} {Empty search results omitted the query}
+set ::aiden::ui::query {}
+::aiden::ui::set_catalog {}
+assert {[dict get $::fixture::widget_text $listed] eq {No profiles found.}} {An empty catalog showed search instructions}
+::aiden::ui::set_catalog $unfiltered
 ::aiden::ui::select_profile broken
 assert {[::fixture::state aiden_profiles aiden_profiles_native] eq {hidden}} {Unreadable profile showed the native route}
+assert {$::aiden::ui::data(profile_use_reason) eq {Profile unavailable.}} {Unavailable profile did not explain disabled Use profile}
 ::aiden::ui::select_profile scripted
 assert {[::fixture::state aiden_profiles aiden_profiles_use] eq {disabled}} {Scripted profile enabled Use profile}
 assert {$::aiden::ui::data(preview_notice) eq {Choose this profile in the native browser.}} {Scripted profile did not explain native selection}
+assert {$::aiden::ui::data(profile_use_reason) eq {Needs the native editor.}} {Scripted profile did not explain disabled Use profile}
 assert {[::fixture::tap aiden_profiles aiden_profiles_native]} {Scripted profile did not offer native profiles}
 assert {[lindex $::fixture::actions end] eq {advanced}} {Native profile control did not use the existing Advanced profiles route}
 ::aiden::ui::search_layout 1
@@ -314,6 +351,15 @@ assert {[llength $::fixture::actions] == $action_count} {Stale callback dispatch
 ::aiden::ui::show profiles
 ::aiden::ui::select_profile two
 assert {$::aiden::ui::selected_id eq {two}} {Chooser selection identity lost}
+assert {$::aiden::ui::data(preview_favorite) eq {Bookmarked}} {Favorite state did not carry into the preview}
+set bookmark_ring [lindex [dui item get aiden_profiles aiden_preview_favorite_ring] 0]
+assert {[dict get $::fixture::options $bookmark_ring -fill] eq $::aiden::ui::palette(mint)} {Favorite preview has no mint highlight}
+assert {$::aiden::ui::data(preview_metrics) eq {45 g out    91°C}} {Profile preview contains a placeholder for a missing dose}
+::aiden::ui::render [dict replace $snapshot connected 1 ready 0 editable 0 native_state Sleep]
+assert {$::aiden::ui::data(profile_use_reason) eq {Machine is asleep.} &&
+    $::aiden::ui::data(apply_block) eq {Machine is asleep.}} {Disabled apply controls did not explain sleep}
+::aiden::ui::render $snapshot
+assert {$::aiden::ui::data(profile_use_reason) eq {} && $::aiden::ui::data(apply_block) eq {}} {Apply reasons persisted after readiness recovered}
 assert {[lindex [lindex $::fixture::actions end] 0] eq {profile_select}} {Chooser did not dispatch pending selection}
 ::aiden::ui::filter_favorites 1
 assert {[llength $::aiden::ui::filtered]==1} {Favorites filter failed}
@@ -416,11 +462,14 @@ assert {[string match {*Previous} $::aiden::ui::data(last_title)]} {Earlier grap
 assert {$::aiden::ui::data(result_profile_title) eq {}} {Empty retained result became a giant duplicated headline}
 assert {[::fixture::state aiden_home aiden_result_profile 1] eq {hidden}} {Empty retained result headline was visible on the mode page}
 assert {$::aiden::ui::data(last_title) eq {No shot in this session} && $::aiden::ui::data(mode_title) eq {Steam}} {Empty mode page lost its truthful caption or mode context}
+::aiden::ui::render [dict replace $snapshot connected 0 ready 0 editable 0]
 ::aiden::ui::set_mode_settings steam [dict create title Steam values [dict create steam_flow 70 steam_disabled 0] fields $fields editable 0 \
     reason {Settings require a connected, verified idle machine with no pending operation} \
     hint {Flow is shown in mL/s. Heater temperature is a setpoint; milk temperature is not measured. 134 C turns the heater off.}]
-assert {$::aiden::ui::data(modes_detail) eq {Connect the machine to apply changes.}} {Offline mode explanation was not compact and actionable}
+assert {$::aiden::ui::data(modes_apply_block) eq {Connect the machine.}} {Offline mode explanation was not compact and actionable}
 assert {[string length $::aiden::ui::data(modes_hint)]<90 && [string match {*milk temperature is not measured*} $::aiden::ui::data(modes_hint)]} {Compact Steam note lost its measurement limitation}
+::aiden::ui::render $snapshot
+assert {$::aiden::ui::data(modes_apply_block) eq {Reopen Mode settings to edit.}} {Ready machine left a stale offline explanation}
 foreach page $::fixture::pages {::aiden::ui::show $page}
 # Host-native alerts must survive a lifecycle poll while the view's private
 # page value still names the sheet that launched a native route.
@@ -508,7 +557,7 @@ assert {[::fixture::state aiden_profiles aiden_preview_title] eq {normal}} {Prev
 set ::aiden::ui::query unlikely_no_profile_matches_this_text
 ::aiden::ui::render_catalog
 assert {$::aiden::ui::selected_id eq {}} {Empty filter retained a stale selected profile}
-assert {$::aiden::ui::data(preview_title) eq {Select a profile}} {Empty filter retained a stale preview}
+assert {$::aiden::ui::data(preview_title) eq {No profile selected}} {Empty filter retained a stale preview}
 assert {[::fixture::state aiden_profiles aiden_profiles_use] eq {disabled}} {Empty filter permits Apply}
 set action_count [llength $::fixture::actions]
 ::aiden::ui::commit_profile
