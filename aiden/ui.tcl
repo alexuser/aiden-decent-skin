@@ -234,7 +234,10 @@ proc ::aiden::ui::sheet {page title subtitle {wide 0}} {
     text $page ${page}_subheading [expr {$x+64}] [expr {$y+152}] $subtitle 21 muted [expr {$x1-$x-164}]
     label $page ${page}_notice [expr {$x+64}] [expr {$y+205}] note 17 warning [expr {$x1-$x-164}]
     line $page ${page}_header_line $x [expr {$y+247}] $x1 [expr {$y+249}]
-    line $page ${page}_footer_line $x [expr {$y1-184}] $x1 [expr {$y1-182}]
+    # Mode hints occupy the space used by the divider on other sheets.
+    if {$page ne "aiden_modes"} {
+        line $page ${page}_footer_line $x [expr {$y1-184}] $x1 [expr {$y1-182}]
+    }
     icon_button $page ${page}_close [expr {$x1-144}] [expr {$y+63}] 78 x [list ::aiden::ui::cancel $page]
 }
 
@@ -493,12 +496,14 @@ proc ::aiden::ui::mount_profiles {} {
     label $page aiden_preview_graph_caption 1496 930 preview_graph_caption 14 muted 850 regular aiden_profile_preview
     mount_plot_pair $page preview 1495 970 860 110 41 {aiden_preview_signals aiden_profile_preview}
     label $page aiden_preview_notice 1496 1235 preview_notice 15 soft 851 regular aiden_profile_preview
+    button $page aiden_profiles_native 1496 1379 404 86 {Open native profiles} [list ::aiden::ui::open_native_profiles] 0 aiden_profile_native_action
     button $page aiden_profiles_cancel 1934 1379 210 86 Cancel [list ::aiden::ui::cancel $page]
     button $page aiden_profiles_use 2168 1379 250 86 {Use profile} [list ::aiden::ui::commit_profile] 1
     button $page aiden_profiles_clear 380 1379 194 86 Clear [list ::aiden::ui::clear_search]
     button $page aiden_search_clear 1452 391 194 86 Clear [list ::aiden::ui::clear_search] 0 aiden_search_actions
     button $page aiden_search_done 1750 391 668 86 Done [list ::aiden::ui::finish_search] 0 aiden_search_actions
     visibility $page aiden_search_actions 0
+    visibility $page aiden_profile_native_action 0
 }
 
 proc ::aiden::ui::mount_modes {} {
@@ -762,7 +767,7 @@ proc ::aiden::ui::render {snapshotDict} {
         enabled aiden_status aiden_status_sleep [boolean $snapshot can_sleep]
         enabled aiden_status aiden_status_devices [boolean $snapshot can_devices]
         enabled aiden_status aiden_status_recovery [boolean $snapshot can_recover]
-        enabled aiden_profiles aiden_profiles_use [expr {[selected_record] ne {} && [boolean [selected_record] applyable 1] && [boolean [selected_record] available 1] && [commit_allowed]}]
+        refresh_profile_actions
         enabled aiden_recipe {aiden_recipe_apply aiden_recipe_copy aiden_copy_save aiden_recipe_reset} [commit_allowed]
         enabled aiden_modes aiden_modes_apply [expr {[boolean $::aiden::ui::mode_schema editable] && [commit_allowed]}]
         enabled aiden_workflow aiden_workflow_use [commit_allowed]
@@ -802,7 +807,21 @@ proc ::aiden::ui::render_home_layout {} {
     enabled aiden_home {aiden_profile_hit aiden_recipe_hit aiden_mode_settings_hit} [expr {!$operating && [boolean $snapshot can_edit 1]}]
     enabled aiden_home {aiden_mode_espresso aiden_mode_flush aiden_mode_steam aiden_mode_water} [boolean $snapshot can_select_mode [expr {!$operating}]]
     set primary_action [get $snapshot primary_action {}]
-    if {$operating && $primary_action ni {wait none}} {set data(primary_name) {Stop}}
+    if {$operating && $primary_action eq "stop"} {
+        set can_stop [boolean $snapshot primary_enabled $operating]
+        set data(primary_name) Stop
+        set label_color $palette(soft)
+        if {!$can_stop} {
+            set data(primary_name) {Stopping…}
+        } elseif {$phase eq "stop-requested"} {
+            set data(primary_name) {Retry Stop}
+            set label_color $palette(warning)
+        }
+        dui item config aiden_home aiden_stop_surface -fill [expr {$can_stop ? $palette(stop) : $palette(dim)}]
+        dui item config aiden_home aiden_primary_name -fill $label_color
+    } else {
+        dui item config aiden_home aiden_primary_name -fill $palette(muted)
+    }
     set primary_icon play
     if {$primary_action eq {wake}} {set primary_icon moon; set data(primary_name) {Wake machine}}
     if {$primary_action eq {continue}} {set primary_icon advance; set data(primary_name) Continue}
@@ -936,6 +955,28 @@ proc ::aiden::ui::selected_record {} {
     variable selected_id
     foreach record $catalog {if {[get $record id] eq $selected_id} {return $record}}
     return {}
+}
+
+proc ::aiden::ui::profile_needs_native_editor {record} {
+    return [expr {$record ne {} && [boolean $record available 1] && ![boolean $record applyable 1]}]
+}
+
+proc ::aiden::ui::refresh_profile_actions {} {
+    variable search_focused
+    set record [selected_record]
+    set can_commit [commit_allowed]
+    set show_native [expr {!$search_focused && [profile_needs_native_editor $record]}]
+    visibility aiden_profiles aiden_profile_native_action $show_native
+    if {$show_native} {enabled aiden_profiles aiden_profiles_native $can_commit}
+    enabled aiden_profiles aiden_profiles_use [expr {$can_commit && $record ne {} &&
+        [boolean $record available 1] && [boolean $record applyable 1]}]
+}
+
+proc ::aiden::ui::open_native_profiles {} {
+    variable search_focused
+    if {![profile_view_visible] || $search_focused || ![commit_allowed] ||
+        ![profile_needs_native_editor [selected_record]]} {return}
+    dispatch advanced
 }
 
 proc ::aiden::ui::set_recipe {draftDict} {
@@ -1112,6 +1153,7 @@ proc ::aiden::ui::search_layout {focused} {
     set search_focused $focused
     visibility aiden_profiles aiden_profile_preview [expr {!$focused}]
     visibility aiden_profiles aiden_search_actions $focused
+    refresh_profile_actions
     foreach id [dui item get aiden_profiles aiden_profile_list] {
         [dui canvas] itemconfigure $id -height [dui::platform::rescale_y [expr {$focused ? 210 : 665}]]
     }
@@ -1163,8 +1205,9 @@ proc ::aiden::ui::render_catalog {} {
         if {[boolean $record current]} {append marker {  · Current}}
         $w insert end "$title\n" $tag
         set metadata "[get $record type Profile] · [compact [get $record dose]] g → [compact [get $record yield]] g"
+        if {[profile_needs_native_editor $record]} {set metadata {Needs native editor}}
+        if {![boolean $record available 1]} {set metadata {Unavailable profile}}
         if {$marker ne {}} {append metadata $marker}
-        if {![boolean $record available 1] || ![boolean $record applyable 1]} {set metadata [first $record {error reason} {Unavailable profile}]}
         $w insert end "$metadata\n" [list $tag metadata]
         set fill $palette(panel)
         set text $palette(soft)
@@ -1192,7 +1235,7 @@ proc ::aiden::ui::render_catalog {} {
         if {![boolean $record available 1] || ![boolean $record applyable 1]} {
             set reason [first $record {error reason} {Profile unavailable}]
             append data(preview_description) "\n\n$reason"
-            set data(preview_notice) {Use the compatible native editor.}
+            set data(preview_notice) {Choose this profile in the native browser.}
             if {![boolean $record available 1]} {set data(preview_notice) {Profile unavailable · details above}}
         }
         set graph [get $record graph {}]
@@ -1210,7 +1253,6 @@ proc ::aiden::ui::render_catalog {} {
     $description yview moveto 0
     dui item config aiden_profiles aiden_preview_title -font [fit_font $data(preview_title) 786 120 34 18]
     style_widgets aiden_profiles
-    enabled aiden_profiles aiden_profiles_use [expr {$record ne {} && [boolean $record available 1] && [boolean $record applyable 1] && [commit_allowed]}]
     search_layout $::aiden::ui::search_focused
     refresh
 }

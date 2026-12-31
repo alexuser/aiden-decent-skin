@@ -58,11 +58,12 @@ proc ::aiden::app::failed_snapshot {problem} {
         set intent stop
         set enabled [get $safe primary_enabled 0]
     }
+    set detail {Aiden could not refresh the screen. Use physical Stop if needed.}
     return [dict merge $safe [dict create state unknown ready 0 editable 0 can_edit 0 \
         context_verified 0 can_wake 0 can_sleep 0 can_devices 0 can_recover 0 can_tare 0 \
         auto_handoff_available 0 primary_action $intent primary_enabled $enabled \
         primary_name [expr {$intent eq "stop" ? {Stop} : {Not ready}}] \
-        status {Machine state unavailable} status_detail {Aiden could not refresh the screen. Use physical Stop if needed.} \
+        status {Machine state unavailable} status_detail $detail readiness_detail $detail \
         notice $problem note $problem readiness unknown weight {} weight_quality unavailable \
         temperature {} pressure {} flow {} elapsed {} graph {} \
         scale [dict create weight {} quality unavailable status unknown can_tare 0]]]
@@ -150,6 +151,45 @@ proc ::aiden::app::sync_workflow {} {
     ::aiden::lifecycle::configure_workflow $selected $options
 }
 
+proc ::aiden::app::machine_detail {snapshot} {
+    if {![get $snapshot connected 0]} {
+        if {[get $snapshot can_devices 0]} {return {No machine connected. Open Devices.}}
+        return {No machine connected.}
+    }
+    if {[get $snapshot faulted 0] && [get $snapshot fault] ne {}} {return [get $snapshot fault]}
+    switch -- [get $snapshot pending] {
+        stop {
+            if {[get $snapshot stop_retry 0]} {return {Tap Stop to retry.}}
+            return {Waiting for the machine to confirm Stop.}
+        }
+        start {return {Waiting for the machine to confirm Start.}}
+        wake {return {Waiting for the machine to wake.}}
+        sleep {return {Waiting for the machine to enter Sleep.}}
+    }
+    switch -- [get $snapshot native_state] {
+        Sleep {
+            if {[get $snapshot can_wake 0]} {return {Machine is asleep. Tap Wake.}}
+            return {Machine is asleep.}
+        }
+        GoingToSleep {return {Machine is going to sleep.}}
+        Idle {
+            if {[get $snapshot native_substate] in {heating {final heating} stabilising}} {
+                return {Machine is heating.}
+            }
+            switch -- [get $snapshot primary_action] {
+                start {return {Ready to start.}}
+                continue {return {Tap Continue when ready.}}
+            }
+            set reason [get [get $snapshot start_reasons] [get $snapshot mode]]
+            if {$reason ne {} && $reason ne {Machine state is not ready}} {return $reason}
+            if {[get $snapshot native_finalization_pending 0]} {return {Waiting for operation completion status.}}
+            return {Waiting for the machine to be ready.}
+        }
+        Espresso - Steam - HotWater - HotWaterRinse {return {An operation is in progress.}}
+    }
+    return {Waiting for machine state.}
+}
+
 proc ::aiden::app::sample {} {
     variable native_view
     set native [::aiden::core::snapshot]
@@ -188,6 +228,12 @@ proc ::aiden::app::sample {} {
     dict set snapshot can_recover [expr {![get $snapshot busy 0] && ([get $native editable 0] || $can_wake)}]
     dict set snapshot graph [get $native graph_vectors]
     dict set snapshot readiness [get $native state]
+    set detail [get $snapshot status_detail]
+    if {$detail eq {}} {set detail [get $snapshot readiness_detail]}
+    if {$detail eq {}} {set detail [machine_detail $snapshot]}
+    foreach key {status_detail readiness_detail} {
+        if {[get $snapshot $key] eq {}} {dict set snapshot $key $detail}
+    }
     dict set snapshot scale [dict create weight [get $native weight] quality [get $snapshot weight_quality unavailable] \
         status [get $native scale_status] can_tare [get $snapshot can_tare 0]]
     set primary [get $snapshot primary_action wait]

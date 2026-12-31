@@ -71,3 +71,33 @@ No startup or runtime error file appeared during this pass. For this commit,
 the desktop suite passed 285 tests on both Tcl 8.5 and 8.6. The DUI fixture
 covered nine pages and 81 controls. Simulated tests covered group-head Stop,
 explicit retry and state-file recovery.
+
+## Follow-up on e27a28a
+
+On December 31, 2026, the Samsung SM-X218U ran the isolated nightly
+1.46.1.329 at 1920×1200 with the default skin and Aiden. All 1,423 files
+on the tablet matched the package manifest and commit
+`e27a28a0de724fe9d3833def8f7a3c57dcb1dbfe`.
+The source nightly ZIP SHA-256 was
+`8c2e4a3b5cb9e95b31a05b65774eb71c91e75530bb0f82f901f4c6c9c80ca70e`.
+Android Bluetooth was off. The test launcher disabled BLE and USB.
+
+The test visited all nine Aiden pages and all three mode editors.
+The four native group-head instructions showed a red Stop control.
+The fallback espresso page showed a full-screen red Stop control.
+Tapping Stop on the fallback and group-head espresso pages returned to
+Home and reported that no operation was active. Neither test sent a
+physical command. The guarded refusal produced an expected diagnostic.
+
+From the fallback off page, the tester tapped **Choose a skin**, **OK**,
+**Cancel** on the native app settings page, then **Return to Aiden**.
+This verified the chooser and return path without switching skins.
+All 12 recorded native page samples had no timer and no traces.
+One Home transition initially showed a timer without traces. At the
+next sample, 350 ms later, the same timer had one trace per command.
+All 29 other Aiden samples showed one timer and one trace per command.
+
+The isolated launcher and files were removed. The original app reconnected
+to the machine and scale. No physical Stop, brewing, profile writes,
+app update, rollback or 1280×800 device test was performed.
+Later UI changes require another device check.

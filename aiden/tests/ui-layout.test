@@ -273,11 +273,12 @@ test operation-stop-retry-1 {The Stop callback stays disabled until the screen o
     set waiting [dict replace $::aiden::ui::snapshot phase stop-requested status {Stop requested} \
         busy 1 ready 0 stop_available 1 primary_action stop primary_enabled 0]
     ::aiden::ui::render $waiting
-    set pending [list $::aiden::ui::data(status) [::fixture::tap aiden_home aiden_stop_hit]]
+    set surface [lindex [dui item get aiden_home aiden_stop_surface] 0]
+    set pending [list $::aiden::ui::data(primary_name) [dict get $::fixture::options $surface -fill] [::fixture::tap aiden_home aiden_stop_hit]]
     ::aiden::ui::render [dict replace $waiting status {Stop unconfirmed. Tap Stop to retry.} primary_enabled 1]
-    set retry [list $::aiden::ui::data(status) [::fixture::tap aiden_home aiden_stop_hit]]
+    set retry [list $::aiden::ui::data(primary_name) [dict get $::fixture::options $surface -fill] [::fixture::tap aiden_home aiden_stop_hit]]
     list $pending $retry [::fixture::state aiden_home aiden_start_hit] $::fixture::actions
-} -result {{{Stop requested} 0} {{Stop unconfirmed. Tap Stop to retry.} 1} hidden stop}
+} -result [list [list Stopping… $::aiden::ui::palette(dim) 0] [list {Retry Stop} $::aiden::ui::palette(stop) 1] hidden stop]
 
 test operation-result-1 {Settling and completed Flush use current data before restoring the retained espresso} -body {
     ::layout::home

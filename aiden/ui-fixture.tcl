@@ -288,7 +288,29 @@ assert {$::aiden::ui::data(weight) eq {—}} {Missing weight rendered as zero}
 ::aiden::ui::set_catalog [list \
     [dict create id one title {Gentle and sweet} type Pressure description Gentle dose 18 yield 36 temperature 88 available 1 current 1 favorite 0] \
     [dict create id two title {A full long profile name with distinguishing information preserved} type Advanced description Long dose 18 yield 45 temperature 91 available 1 current 0 favorite 1] \
+    [dict create id scripted title {Scripted profile} available 1 applyable 0 error {Scripted profile requires the native editor}] \
     [dict create id broken title {Unreadable profile} available 0 reason {Native parse failed}]]
+::aiden::ui::show profiles
+assert {[::fixture::state aiden_profiles aiden_profiles_native] eq {hidden}} {Plain profile showed the native route}
+::aiden::ui::select_profile broken
+assert {[::fixture::state aiden_profiles aiden_profiles_native] eq {hidden}} {Unreadable profile showed the native route}
+::aiden::ui::select_profile scripted
+assert {[::fixture::state aiden_profiles aiden_profiles_use] eq {disabled}} {Scripted profile enabled Use profile}
+assert {$::aiden::ui::data(preview_notice) eq {Choose this profile in the native browser.}} {Scripted profile did not explain native selection}
+assert {[::fixture::tap aiden_profiles aiden_profiles_native]} {Scripted profile did not offer native profiles}
+assert {[lindex $::fixture::actions end] eq {advanced}} {Native profile control did not use the existing Advanced profiles route}
+::aiden::ui::search_layout 1
+assert {[::fixture::state aiden_profiles aiden_profiles_native-btn] eq {hidden}} {Native profile route remained visible during search}
+::aiden::ui::search_layout 0
+::aiden::ui::render [dict replace $snapshot editable 0]
+assert {[::fixture::state aiden_profiles aiden_profiles_native-btn] eq {disabled}} {Offline scripted profile allowed native navigation}
+set action_count [llength $::fixture::actions]
+::aiden::ui::open_native_profiles
+assert {[llength $::fixture::actions] == $action_count} {Offline callback dispatched the native profile route}
+::aiden::ui::render $snapshot
+set ::fixture::current native_alert
+::aiden::ui::open_native_profiles
+assert {[llength $::fixture::actions] == $action_count} {Stale callback dispatched over a native warning}
 ::aiden::ui::show profiles
 ::aiden::ui::select_profile two
 assert {$::aiden::ui::selected_id eq {two}} {Chooser selection identity lost}

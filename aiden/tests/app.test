@@ -151,6 +151,49 @@ test status-devices-1 {Offline setup opens native Devices without a machine comm
     ::aiden::app::action devices
     list $available $locked $::fixture::calls
 } -result {1 0 {{route scale} cancel}}
+test machine-detail-state-1 {Home and Machine explain confirmed readiness without dispatching a command} -body {
+    set descriptions {}
+    foreach state {ready offline heating asleep pending guarded} {
+        reset_fixture
+        switch -- $state {
+            offline {
+                dict set ::fixture::state connected 0
+                dict set ::fixture::state ready 0
+                dict set ::fixture::state editable 0
+            }
+            heating {
+                dict set ::fixture::state ready 0
+                dict set ::fixture::state native_substate {final heating}
+            }
+            asleep {reset_fixture sleep}
+            pending {dict set ::fixture::state pending stop}
+            guarded {
+                dict set ::fixture::state can_start_by_mode espresso 0
+                dict set ::fixture::state start_reasons espresso {Please connect your scale}
+            }
+        }
+        set sample [::aiden::app::sample]
+        lappend descriptions [list [dict get $sample status_detail] [dict get $sample readiness_detail] $::fixture::calls]
+    }
+    set descriptions
+} -result [list \
+    [list {Ready to start.} {Ready to start.} {}] \
+    [list {No machine connected. Open Devices.} {No machine connected. Open Devices.} {}] \
+    [list {Machine is heating.} {Machine is heating.} {}] \
+    [list {Machine is asleep. Tap Wake.} {Machine is asleep. Tap Wake.} {}] \
+    [list {Waiting for the machine to confirm Stop.} {Waiting for the machine to confirm Stop.} {}] \
+    [list {Please connect your scale} {Please connect your scale} {}]]
+test machine-detail-state-2 {Details keep native text and omit unavailable Wake or Devices directions} -body {
+    reset_fixture sleep
+    dict set ::fixture::state pending start
+    set asleep [dict get [::aiden::app::sample] status_detail]
+    dict set ::fixture::state connected 0
+    set offline [dict get [::aiden::app::sample] status_detail]
+    dict set ::fixture::state readiness_detail {Native readiness detail.}
+    dict set ::fixture::state status_detail {Native status detail.}
+    set native [::aiden::app::sample]
+    list $asleep $offline [dict get $native readiness_detail] [dict get $native status_detail]
+} -result {{Waiting for the machine to confirm Start.} {No machine connected.} {Native readiness detail.} {Native status detail.}}
 test safe-route-1 {Original UI route enables native presentation} -body {
     reset_fixture
     ::aiden::app::action original_skin
