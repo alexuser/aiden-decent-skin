@@ -412,11 +412,12 @@ proc ::aiden::ui::mount_graph {page stem x y width height signal group} {
     $w axis configure y -min 0 -max $max -stepsize $step -tickfont [font 13] -color $palette(muted) -linewidth 0 -title {}
     $w grid configure -hide no -color #2A424D -dashes {2 5} -linewidth 1
     if {[string match preview_* $stem]} {
-        set bottom 4
-        if {$signal eq {flow}} {set bottom 22}
-        $w configure -topmargin 7 -bottommargin $bottom -leftmargin 37
-        $w axis configure x -tickfont [font 9]
-        $w axis configure y -tickfont [font 9]
+        set bottom 12
+        if {$signal eq {flow}} {set bottom 44}
+        $w configure -topmargin [dui::platform::rescale_y 18] -bottommargin [dui::platform::rescale_y $bottom] \
+            -leftmargin [dui::platform::rescale_x 54] -rightmargin [dui::platform::rescale_x 42]
+        $w axis configure x -tickfont [font 14] -majorticks {0 30} -subdivisions 1
+        $w axis configure y -tickfont [font 14] -majorticks [list 0 $max] -subdivisions 1
     }
     text $page aiden_${stem}_unit $x [expr {$y+13}] $unit 13 muted 0 regular $group
     if {$signal eq {flow}} {text $page aiden_${stem}_seconds [expr {$x+$width-8}] [expr {$y+$height+4}] s 13 muted 0 regular $group}
@@ -521,9 +522,9 @@ proc ::aiden::ui::mount_profiles {} {
     $widgets(preview_description) configure -height 4 -state disabled -yscrollcommand ::aiden::ui::description_scroll
     label $page aiden_preview_drag 1376 809 preview_drag 16 muted 862 regular aiden_profile_preview
     label $page aiden_preview_metrics 1376 856 preview_metrics 25 soft 865 bold aiden_profile_preview
-    label $page aiden_preview_graph_caption 1376 930 preview_graph_caption 14 muted 850 regular aiden_profile_preview
-    mount_plot_pair $page preview 1375 970 860 110 41 {aiden_preview_signals aiden_profile_preview}
-    label $page aiden_preview_notice 1376 1235 preview_notice 15 soft 851 regular aiden_profile_preview
+    label $page aiden_preview_graph_caption 1376 925 preview_graph_caption 14 muted 850 regular aiden_profile_preview
+    mount_plot_pair $page preview 1375 960 860 126 18 {aiden_preview_signals aiden_profile_preview}
+    label $page aiden_preview_notice 1376 1240 preview_notice 15 soft 851 regular aiden_profile_preview
     label $page aiden_profiles_use_reason 2298 1340 profile_use_reason 16 muted 922
     dui item config $page aiden_profiles_use_reason -anchor ne -justify right
     button $page aiden_profiles_native 1376 1379 404 86 {Open native profiles} [list ::aiden::ui::open_native_profiles] 0 aiden_profile_native_action
@@ -725,7 +726,12 @@ proc ::aiden::ui::render {snapshotDict} {
     set dose [first $recipe {dose dose_weight} [get $snapshot dose {}]]
     set target [first $recipe {yield target_yield target_weight} [get $snapshot target_yield {}]]
     set temperature [first $recipe {temperature target_temp temperature_target temp} [get $snapshot target_temperature {}]]
-    set data(recipe_line) "[compact $dose] g → [compact $target] g · [compact $temperature]°C"
+    set data(recipe_line) "[compact $target] g · [compact $temperature]°C"
+    if {[recipe_number $dose 1]} {
+        set data(recipe_line) "[compact $dose] g → $data(recipe_line)"
+    } else {
+        set data(recipe_line) "Dose not set · $data(recipe_line)"
+    }
     if {$dose eq {} && $target eq {} && $temperature eq {}} {set data(recipe_line) {Recipe unavailable}}
     set data(status) [first $snapshot {status status_text stage_name} {Machine state unknown}]
     set data(note) [first $snapshot {note operation_note message error} {}]
@@ -926,12 +932,22 @@ proc ::aiden::ui::move_item {page tag args} {
     foreach id [dui item get $page $tag] {[dui canvas] coords $id {*}$coords}
 }
 
+# Use the closest asset size when DUI fits the canvas to a smaller window.
+# Keep the same icon meaning even when no exact resolution is packaged.
+proc ::aiden::ui::icon_resolution {width height} {
+    set span [expr {min($width,1.6*$height)}]
+    if {$span < 1600} {return 1280x800}
+    if {$span < 2240} {return 1920x1200}
+    return 2560x1600
+}
+
 proc ::aiden::ui::replace_icon {page tag name size tone} {
     variable directory
-    set file [file join $directory ui-assets [dui cget screen_size_width]x[dui cget screen_size_height] "$name-$tone-$size.png"]
+    set resolution [icon_resolution [dui cget screen_size_width] [dui cget screen_size_height]]
+    set file [file join $directory ui-assets $resolution "$name-$tone-$size.png"]
     if {![file exists $file]} {return}
     variable widgets
-    set key image,$name,$size,$tone
+    set key image,$resolution,$name,$size,$tone
     if {![info exists widgets($key)]} {set widgets($key) [::image create photo -file $file]}
     # Use the canvas item, as dui add image returns the photo name.
     dui item config $page $tag -image $widgets($key)
@@ -1067,6 +1083,12 @@ proc ::aiden::ui::set_recipe {draftDict} {
     set recipe_syncing 1
     set recipe_draft $draftDict
     set data(dose) [get $draftDict dose {}]
+    # Keep the native unset value for edits to other fields.
+    set data(unset_dose) {}
+    if {[number $data(dose)] ne {—} && $data(dose) <= 0} {
+        set data(unset_dose) $data(dose)
+        set data(dose) {}
+    }
     set data(yield) [first $draftDict {yield target_yield} {}]
     set data(temperature_draft) [first $draftDict {temperature temp} {}]
     set data(ratio_draft) [get $draftDict ratio {}]
@@ -1086,7 +1108,9 @@ proc ::aiden::ui::recipe_model {} {
     variable data
     # A calculated ratio keeps its precision; the entry's rounded preview must
     # never turn an unchanged yield into a different target at commit time.
-    return [dict create dose $data(dose) yield $data(yield) temperature $data(temperature_draft) ratio [get $recipe_draft ratio {}]]
+    set dose $data(dose)
+    if {$dose eq {} && [info exists data(unset_dose)]} {set dose $data(unset_dose)}
+    return [dict create dose $dose yield $data(yield) temperature $data(temperature_draft) ratio [get $recipe_draft ratio {}]]
 }
 
 proc ::aiden::ui::recipe_number {value {positive 0}} {
@@ -1099,6 +1123,8 @@ proc ::aiden::ui::sync_recipe_numbers {field} {
     variable recipe_draft
     variable data
     set dose $data(dose)
+    set data(recipe_hint) [get $recipe_draft hint {Until you choose another profile.}]
+    if {$dose eq {}} {set data(recipe_hint) {Enter a dose to calculate the ratio.}}
     set yield $data(yield)
     if {$field eq {ratio}} {
         set ratio $data(ratio_draft)
@@ -1259,6 +1285,7 @@ proc ::aiden::ui::profile_measurements {record include_temperature} {
     set values {}
     foreach {key units} {dose { g in} yield { g out} temperature °C} {
         if {$key eq {temperature} && !$include_temperature} {continue}
+        if {$key eq {dose} && ![recipe_number [get $record dose] 1]} {continue}
         set value [compact [get $record $key]]
         if {$value ne {—}} {lappend values "$value$units"}
     }
@@ -1269,7 +1296,7 @@ proc ::aiden::ui::profile_bookmark_badge {} {
     variable widgets
     variable directory
     if {![info exists widgets(profile_bookmark_badge)]} {
-        set resolution [dui cget screen_size_width]x[dui cget screen_size_height]
+        set resolution [icon_resolution [dui cget screen_size_width] [dui cget screen_size_height]]
         set asset [file join $directory ui-assets $resolution bookmark-simple-mint-40.png]
         if {![file exists $asset]} {return {}}
         set widgets(profile_bookmark_badge) [::image create photo -file $asset]
@@ -1306,6 +1333,13 @@ proc ::aiden::ui::render_catalog {} {
     set data(chooser_count) "$count profiles"
     if {$count == 1} {set data(chooser_count) {1 profile}}
     if {!$mounted || ![info exists widgets(profiles)]} {return}
+    foreach {filter selected} [list all [expr {!$favorites_only}] favorites $favorites_only] {
+        set fill [expr {$selected ? {selected} : {raised}}]
+        set outline [expr {$selected ? {mint} : {outline}}]
+        set foreground [expr {$selected ? {mint} : {soft}}]
+        dui item config aiden_profiles aiden_profiles_$filter -dui_type dbutton \
+            -fill $palette($fill) -outline $palette($outline) -label_fill $palette($foreground)
+    }
     set w $widgets(profiles)
     set previous [$w yview]
     $w configure -state normal
@@ -1661,6 +1695,14 @@ proc ::aiden::ui::set_graph {graphDict {context home}} {
     set external_time [expr {$elapsed ne {} && [llength $elapsed]==1 && [info commands $elapsed] ne {}}]
     set max_time 30
     if {$external_time} {catch {set max_time [expr {max(30,ceil([$elapsed index end]/10.0)*10)}]}} elseif {[llength $elapsed]>0 && [finite [lindex $elapsed end]]} {set max_time [expr {max(30,ceil([lindex $elapsed end]/10.0)*10)}]}
+    set time_axis [list -max $max_time]
+    if {$context eq {preview}} {
+        set step [expr {max(60, 60*int(ceil($max_time/360.0)))}]
+        set ticks {0}
+        for {set t $step} {$t <= $max_time} {incr t $step} {lappend ticks $t}
+        if {[llength $ticks] == 1} {lappend ticks [expr {int($max_time)}]}
+        lappend time_axis -majorticks $ticks
+    }
     foreach signal {pressure flow} {
         set values [first $graph [list $signal ${signal}s vector_$signal] {}]
         set external [expr {$external_time && [llength $values]==1 && [info commands $values] ne {}}]
@@ -1708,10 +1750,10 @@ proc ::aiden::ui::set_graph {graphDict {context home}} {
             foreach element [$w element names signal_*] {
                 if {[string range $element 7 end]>=$index} {$w element configure $element -hide yes}
             }
-            $w axis configure x -max $max_time
-            set step $ystep
-            if {[string match preview_* $stem] && $signal eq {flow} && $ymax>4} {set step [expr {$ymax/2.0}]}
-            $w axis configure y -min $ymin -max $ymax -stepsize $step
+            $w axis configure x {*}$time_axis
+            set signal_axis [list -min $ymin -max $ymax -stepsize $ystep]
+            if {$context eq {preview}} {lappend signal_axis -majorticks [list $ymin $ymax]}
+            $w axis configure y {*}$signal_axis
             set goal [get $graph ${signal}_goal {}]
             set goal_element goal
             if {$external_time && [llength $goal]==1 && [info commands $goal] ne {}} {

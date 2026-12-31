@@ -365,4 +365,24 @@ test operation-result-1 {Settling and completed Flush use current data before re
     list $settling $finalized [dict get $::fixture::vectors ::aiden::ui::v_home_pressure_y0] $::fixture::actions
 } -result {{{Settling weight} 10.1 24.8 {1 2} 0} {{Flush · Complete} 10.1 25.1 {2 3} Continue hidden 1} {8 9} primary}
 
+test icon-resolution-1 {Window limits keep a usable Wake and bookmark asset} -body {
+    set result {}
+    foreach {w h} {1280 800 1512 982 1920 1200 2560 1600 2560 1080} {
+        set dir [::aiden::ui::icon_resolution $w $h]
+        foreach file {moon-mint-112.png bookmark-simple-dark-56.png} {
+            if {![file isfile [file join $::root ui-assets $dir $file]]} {error "Missing $dir/$file"}
+        }
+        lappend result $dir
+    }
+    set result
+} -result {1280x800 1280x800 1920x1200 2560x1600 1920x1200}
+
+test dose-unset-1 {Zero is not a measured dose. Preserve native zero on unrelated edits} -body {
+    set draft [dict create dose 0.0 yield 36 temperature 93]
+    ::aiden::ui::render [dict create recipe $draft]
+    ::aiden::ui::set_recipe $draft
+    list $::aiden::ui::data(recipe_line) $::aiden::ui::data(dose) \
+        [dict get [::aiden::ui::recipe_model] dose] [::aiden::ui::profile_measurements $draft 1]
+} -result {{Dose not set · 36 g · 93°C} {} 0.0 {{36 g out} 93°C}}
+
 cleanupTests

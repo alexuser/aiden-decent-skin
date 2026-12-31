@@ -19,6 +19,7 @@ namespace eval ::fixture {
     variable scroll_calls {}
     variable widget_text {}
     variable widget_images {}
+    variable graph_axes {}
     variable regression_failures {}
     variable regression_cases 0
     variable untagged 0
@@ -76,6 +77,7 @@ proc ::fixture::widget {name args} {
     variable elements
     variable widget_text
     variable widget_images
+    variable graph_axes
     switch -- [lindex $args 0] {
         delete {
             dict set widget_text $name {}
@@ -83,6 +85,12 @@ proc ::fixture::widget {name args} {
         }
         insert {dict append widget_text $name [lindex $args 2]}
         image {dict lappend widget_images $name [lindex $args 4]}
+        axis {
+            set axis [lindex $args 2]
+            foreach {option value} [lrange $args 3 end] {
+                dict set graph_axes $name $axis $option $value
+            }
+        }
         yview {
             if {[llength $args] == 1} {return {0 1}}
             lappend ::fixture::scroll_calls $args
@@ -302,6 +310,10 @@ assert {$::aiden::ui::data(weight) eq {—}} {Missing weight rendered as zero}
     [dict create id broken title {Unreadable profile} available 0 reason {Native parse failed}]]
 ::aiden::ui::show profiles
 assert {[::fixture::state aiden_profiles aiden_profiles_native] eq {hidden}} {Plain profile showed the native route}
+set all_tab [lindex [dui item get aiden_profiles aiden_profiles_all] 0]
+set favorites_tab [lindex [dui item get aiden_profiles aiden_profiles_favorites] 0]
+assert {[dict get $::fixture::options $all_tab -label_fill] eq $::aiden::ui::palette(mint) &&
+    [dict get $::fixture::options $favorites_tab -label_fill] eq $::aiden::ui::palette(soft)} {The All tab was not selected on entry}
 set listed $::aiden::ui::widgets(profiles)
 assert {[string match {*Advanced · 45 g out*} [dict get $::fixture::widget_text $listed]] &&
     ![string match {*— g*} [dict get $::fixture::widget_text $listed]]} {Profile rows contain a placeholder for a missing dose}
@@ -319,8 +331,12 @@ foreach record $unfiltered {lappend no_favorites [dict replace $record favorite 
 ::aiden::ui::set_catalog $no_favorites
 ::aiden::ui::filter_favorites 1
 assert {[dict get $::fixture::widget_text $listed] eq {No favorites yet. Tap the bookmark on a profile.}} {Empty Favorites instructions are incorrect}
+assert {[dict get $::fixture::options $favorites_tab -fill] eq $::aiden::ui::palette(selected) &&
+    [dict get $::fixture::options $all_tab -fill] eq $::aiden::ui::palette(raised)} {The active tab did not follow the empty Favorites filter}
 assert {[::fixture::state aiden_profiles aiden_preview_favorite] eq {hidden}} {An empty selection still showed the bookmark}
 ::aiden::ui::filter_favorites 0
+assert {[dict get $::fixture::options $all_tab -outline] eq $::aiden::ui::palette(mint) &&
+    [dict get $::fixture::options $favorites_tab -outline] eq $::aiden::ui::palette(outline)} {Returning to All retained the Favorites selection}
 set ::aiden::ui::query missing-name
 assert {[dict get $::fixture::widget_text $listed] eq {No profile matches “missing-name”.}} {Empty search results omitted the query}
 set ::aiden::ui::query {}
@@ -450,6 +466,17 @@ assert {[dict get $::fixture::vectors ::aiden::ui::v_home_pressure_x1] eq {3 4}}
 ::aiden::ui::vector external_pressure {0 1 2}
 ::aiden::ui::vector external_flow {0 1 2}
 ::aiden::ui::set_graph [dict create elapsed ::aiden::ui::v_external_time pressure ::aiden::ui::v_external_pressure flow ::aiden::ui::v_external_flow]
+::aiden::ui::set_graph [dict create elapsed {0 220} pressure {0 11.0} flow {0 8}] preview
+set preview_flow $::aiden::ui::widgets(graph,preview_flow)
+set preview_pressure $::aiden::ui::widgets(graph,preview_pressure)
+set home_flow $::aiden::ui::widgets(graph,active_flow)
+assert {[dict get $::fixture::graph_axes $preview_flow x -majorticks] eq {0 60 120 180} &&
+    [dict get $::fixture::graph_axes $preview_flow x -subdivisions] == 1 &&
+    [llength [dict get $::fixture::graph_axes $preview_flow y -majorticks]] == 2 &&
+    [lindex [dict get $::fixture::graph_axes $preview_flow y -majorticks] end] == 8 &&
+    [llength [dict get $::fixture::graph_axes $preview_pressure y -majorticks]] == 2 &&
+    [lindex [dict get $::fixture::graph_axes $preview_pressure y -majorticks] end] == 12 &&
+    ![dict exists $::fixture::graph_axes $home_flow x -majorticks]} {Preview graph ticks were crowded or changed the live graph}
 ::aiden::ui::show profiles
 ::aiden::ui::render [dict replace $snapshot phase active busy 1 stop_available 1 stage_advance_available 1]
 assert {$::aiden::ui::current_page eq {aiden_home}} {Active Stop was occluded by a chooser}
