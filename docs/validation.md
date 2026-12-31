@@ -59,3 +59,37 @@ tablet interpreter. The timer identifiers apply to this run only.
 The tablet check preceded the follow-up changes to Stop, recovery and
 existing native page handling. The Tcl tests cover those changes with
 simulated inputs. They do not establish physical Stop timing.
+
+## Issue 1 follow-up on the Samsung
+
+The local candidate for [de1app PR 386](https://github.com/decentespresso/de1app/pull/386)
+was `bcdb878c487b9fd49c89e4059726c29aa3508295`. On 2026-12-31 the test used
+SM-X218U at 1920×1200 with nightly 1.46.1.329. The nightly source ZIP SHA-256
+was `111592f87e5b7d10be8cc96ccfdcb1047c21705c846eb48ff0dcf9cec7002262`.
+The test checked the deployed Tcl hashes against the local package.
+Only default and Aiden skins were present. Android Bluetooth was off.
+The isolated launcher disabled BLE and USB and invoked screen actions.
+The test used the bundled Gentle and sweet profile for Recipe.
+
+| Page | Refresh timer ID | Execution traces in the order listed above |
+| --- | --- | --- |
+| Home | 770 | 1, 1, 1 |
+| Utilities | 788 | 1, 1, 1 |
+| Machine | 824 | 1, 1, 1 |
+| Native Devices (settings_4) | none | 0, 0, 0 |
+| Profiles | 873 | 1, 1, 1 |
+| Scale | 910 | 1, 1, 1 |
+| Workflow | 950 | 1, 1, 1 |
+| Graph | 990 | 1, 1, 1 |
+| Mode settings for flush, steam and water | 1026, 1066, 1102 | 1, 1, 1 each |
+| Recipe | 1151 | 1, 1, 1 |
+| Native version page | none | 0, 0, 0 |
+| Native chooser (tabletstyles) | none | 0, 0, 0 |
+| Native off page after version acknowledgment | none | 0, 0, 0 |
+| Home after return | 1400 | 1, 1, 1 |
+
+No startup or runtime error file appeared during this pass. The desktop
+suite passed 285 tests on both Tcl 8.5 and 8.6. The DUI fixture covered
+nine pages and 81 controls. Simulated tests cover group-head Stop, explicit
+retry and state-file recovery. This screen check does not verify those
+behaviors on a live machine, profile writes, heater operation or app updates.
