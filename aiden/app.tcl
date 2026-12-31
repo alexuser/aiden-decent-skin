@@ -151,19 +151,37 @@ proc ::aiden::app::state_change {state} {
     # Always retain Decent's existing state processing and safety screens.
     ::page_change_due_to_de1_state_change $state
     if {$state ne "Idle"} {cancel_drafts}
+    set current [::dui page current]
+    if {!$native_view && $state eq "Idle" && $current eq "off" &&
+            $previous in {saver tankempty refill no_ac} &&
+            [info exists ::aiden::distribution::fallback_off] && $::aiden::distribution::fallback_off} {
+        # Native state listeners run as zero-delay timers queued at idle.
+        after idle [list after 0 ::aiden::app::return_from_native_idle]
+        return
+    }
     if {!$native_view && [string match ghc_* $previous] && $state eq "Idle" &&
             [get [::aiden::core::snapshot] pending] eq "start"} {
         # A tablet request can remain Idle until the physical GHC is pressed.
         # Preserve its instructions, but never replace a native warning page.
-        set current [::dui page current]
         if {$current eq "off" || [string match ghc_* $current]} {
             ::dui page load $previous
         }
         return
     }
     if {!$native_view && ([string match aiden_* $previous] || [string match ghc_* $previous]) && \
-        ([::dui page current] in {off espresso steam water hotwaterrinse saver} || [string match aiden_* [::dui page current]] || [string match ghc_* [::dui page current]]) && \
+        ($current in {off espresso steam water hotwaterrinse saver} || [string match aiden_* $current] || [string match ghc_* $current]) && \
         $state in {Idle Espresso Steam HotWater HotWaterRinse Sleep GoingToSleep}} {
+        ::aiden::ui::show aiden_home
+    }
+}
+
+proc ::aiden::app::return_from_native_idle {} {
+    variable native_view
+    if {$native_view || [::dui page current] ne "off"} {return}
+    if {[catch {::aiden::core::snapshot} native]} {return}
+    if {[get $native current_page] eq "off" && [get $native context_verified 0] &&
+            [get $native idle_verified 0] && [get $native editable 0] &&
+            ![get $native faulted 1] && (![get $native flow_confirmed 1] || [get $native flow_ended 0])} {
         ::aiden::ui::show aiden_home
     }
 }

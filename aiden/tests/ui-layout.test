@@ -127,6 +127,66 @@ foreach {width height} {1920 1200 1280 800} {
         set bad
     } -result {}
 
+    test layout-$scale-sheet-header {Only screens with a status label show the status dot} -body {
+        set bad {}
+        foreach page $::aiden::ui::pages {
+            set wide [expr {$page in {aiden_profiles aiden_utilities aiden_graph}}]
+            foreach suffix {brand dot status} {
+                if {[dict exists $::fixture::items "$page,${page}_$suffix"] == $wide} {
+                    lappend bad ${page}_$suffix
+                }
+            }
+            if {[dict exists $::fixture::items "$page,${page}_signature"]} {lappend bad ${page}_signature}
+        }
+        set bad
+    } -result {}
+
+    test layout-$scale-reading-labels {Chart labels and primary captions use the larger reading size} -body {
+        set bad {}
+        set minimum [::aiden::ui::font 22]
+        foreach stem {ready active result preview detail} {
+            set page aiden_home
+            if {$stem eq {preview}} {set page aiden_profiles}
+            if {$stem eq {detail}} {set page aiden_graph}
+            foreach signal {pressure flow} {
+                set tag aiden_${stem}_${signal}
+                set graph $::aiden::ui::widgets(graph,${stem}_${signal})
+                set item [dict get $::fixture::items "$page,${tag}_unit"]
+                foreach size [list [dict get $::fixture::options $item -font] \
+                    [dict get $::fixture::graph_axes $graph x -tickfont] \
+                    [dict get $::fixture::graph_axes $graph y -tickfont]] {
+                    if {$size < $minimum} {lappend bad $tag}
+                }
+            }
+        }
+        set primary [dict get $::fixture::items aiden_home,aiden_primary_name]
+        set font [dict get $::fixture::options $primary -font]
+        lassign [::layout::rect aiden_home aiden_primary_name] x top
+        lassign [::layout::rect aiden_home aiden_workflow_caption] workflow_x workflow_top
+        if {$font < $minimum || $top+[::font metrics $font -linespace]>$workflow_top} {lappend bad primary}
+        set bad
+    } -result {}
+
+    test layout-$scale-profile-captions {Larger profile captions fit above the list and first chart} -body {
+        set bad {}
+        foreach {caption below} {
+            aiden_search_label aiden_search_box
+            aiden_profiles_count aiden_profile_list
+            aiden_preview_drag aiden_preview_metrics
+            aiden_preview_metrics aiden_preview_graph_caption
+            aiden_preview_graph_caption aiden_preview_pressure
+            aiden_preview_notice aiden_preview_panel
+        } {
+            set item [dict get $::fixture::items aiden_profiles,$caption]
+            set font [dict get $::fixture::options $item -font]
+            set top [lindex [::layout::rect aiden_profiles $caption] 1]
+            set bounds [::layout::rect aiden_profiles $below]
+            set limit [lindex $bounds [expr {$below eq {aiden_preview_panel} ? 3 : 1}]]
+            if {$font < [::aiden::ui::font 21] || $top+[::font metrics $font -linespace]>$limit} {lappend bad $caption}
+        }
+        set bad
+    } -result {}
+
     test layout-$scale-apply-spacing {Apply explanations have room beside or above the controls} -body {
         set line_height [::font metrics 18 -linespace]
         set bad {}

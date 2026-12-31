@@ -234,8 +234,10 @@ proc ::dui {section args} {
             }
             set id [::fixture::register $page $tags]
             if {$type eq {dtext}} {
-                set text_pos [lsearch -exact $args -text]
-                if {$text_pos >= 0} {dict set options $id -text [lindex $args [expr {$text_pos+1}]]}
+                foreach option {-text -font} {
+                    set option_pos [lsearch -exact $args $option]
+                    if {$option_pos >= 0} {dict set options $id $option [lindex $args [expr {$option_pos+1}]]}
+                }
             }
             set pos [lsearch -exact $args -command]
             if {$pos>=0} {dict set commands "$page,$tag" [lindex $args [expr {$pos+1}]]}
@@ -391,7 +393,7 @@ assert {[::fixture::state aiden_profiles aiden_profiles_native] eq {hidden}} {Un
 assert {$::aiden::ui::data(profile_use_reason) eq {Profile unavailable.}} {Unavailable profile did not explain disabled Use profile}
 ::aiden::ui::select_profile scripted
 assert {[::fixture::state aiden_profiles aiden_profiles_use] eq {disabled}} {Scripted profile enabled Use profile}
-assert {$::aiden::ui::data(preview_notice) eq {Choose this profile in the native browser.}} {Scripted profile did not explain native selection}
+assert {$::aiden::ui::data(preview_notice) eq {Select in the native browser.}} {Scripted profile did not explain native selection}
 assert {$::aiden::ui::data(profile_use_reason) eq {Needs the native editor.}} {Scripted profile did not explain disabled Use profile}
 assert {[::fixture::tap aiden_profiles aiden_profiles_native]} {Scripted profile did not offer native profiles}
 assert {[lindex $::fixture::actions end] eq {advanced}} {Native profile control did not use the existing Advanced profiles route}
@@ -568,7 +570,11 @@ foreach {page tag} {aiden_recipe aiden_recipe_apply aiden_modes aiden_modes_appl
 }
 foreach page $::aiden::ui::pages {
     set dot [lindex [dui item get $page ${page}_dot] 0]
-    assert {[dict get $::fixture::options $dot -fill] eq $::aiden::ui::palette(muted)} "Sheet readiness dot disagrees with offline state: $page"
+    if {$page in {aiden_profiles aiden_utilities aiden_graph}} {
+        assert {$dot eq {}} "Wide sheet shows an unlabeled status dot: $page"
+    } else {
+        assert {[dict get $::fixture::options $dot -fill] eq $::aiden::ui::palette(muted)} "Sheet readiness dot disagrees with offline state: $page"
+    }
 }
 ::aiden::ui::render $snapshot
 ::aiden::ui::show profiles
@@ -623,7 +629,7 @@ assert {[::fixture::state aiden_profiles aiden_preview_title] eq {hidden}} {Prev
 set list_id [lindex [dui item get aiden_profiles aiden_profile_list] 0]
 assert {[dict get $::fixture::canvas_options($list_id) -height] == 157.5} {Search results do not fit above the tested keyboard}
 ::aiden::ui::search_layout 0
-assert {[dict get $::fixture::canvas_options($list_id) -height] == 498.75} {Search list height did not restore}
+assert {[dict get $::fixture::canvas_options($list_id) -height] == 495} {Search list height did not restore}
 assert {[::fixture::state aiden_profiles aiden_preview_title] eq {normal}} {Preview did not restore after search}
 set ::aiden::ui::query unlikely_no_profile_matches_this_text
 ::aiden::ui::render_catalog
@@ -677,7 +683,7 @@ proc ::fixture::regression {name script} {
     assert {!$::aiden::ui::search_focused} {Active takeover retained search focus}
     ::aiden::ui::render $snapshot
     ::aiden::ui::show profiles
-    assert {[dict get $::fixture::canvas_options($list_id) -height] == 498.75} {Reopened search retained the shortened list}
+    assert {[dict get $::fixture::canvas_options($list_id) -height] == 495} {Reopened search retained the shortened list}
     assert {[::fixture::state aiden_profiles aiden_preview_title] eq {normal}} {Reopened search hid its preview}
     assert {[::fixture::state aiden_profiles aiden_search_done] eq {hidden}} {Reopened search retained keyboard actions}
     assert {[llength $::fixture::actions] == $action_count} {Search takeover dispatched a profile change}
@@ -691,7 +697,7 @@ proc ::fixture::regression {name script} {
     assert {!$::aiden::ui::search_focused} {Native warning retained hidden search focus}
     ::aiden::ui::render $snapshot
     ::aiden::ui::show profiles
-    assert {[dict get $::fixture::canvas_options($list_id) -height] == 498.75} {Return from warning retained the shortened list}
+    assert {[dict get $::fixture::canvas_options($list_id) -height] == 495} {Return from warning retained the shortened list}
 }
 ::fixture::regression ordinary-profile-tap-and-drag {
     ::fixture::reset_profiles

@@ -5,6 +5,7 @@
 namespace eval ::aiden::ui {
     variable directory [file dirname [info script]]
     variable pages {aiden_home aiden_recipe aiden_profiles aiden_modes aiden_scale aiden_status aiden_utilities aiden_workflow aiden_graph}
+    variable status_pages {}
     variable mounted 0
     variable current_page aiden_home
     variable snapshot {}
@@ -227,18 +228,13 @@ proc ::aiden::ui::icon_button {page tag x y width name command {group {}}} {
     lappend control_tags($page,$tag) ${tag}_ring ${tag}_icon
 }
 
-proc ::aiden::ui::base {page {wide 0}} {
+proc ::aiden::ui::base {page} {
     variable palette
-    if {$wide} {
-        # The narrow left margin cannot hold the Home header or a profile.
-        text $page ${page}_brand 19 88 decent 18 text 0 bold
-        dui add shape oval $page 22 165 34 177 -tags ${page}_dot -fill $palette(mint) -outline {}
-    } else {
-        text $page ${page}_brand 78 57 decent 36 text 0 bold
-        label $page ${page}_status 375 86 status 21 soft 440
-        dui add shape oval $page 349 93 361 105 -tags ${page}_dot -fill $palette(mint) -outline {}
-    }
-    text $page ${page}_signature 78 1527 {A I D E N} 12 dim 0 bold
+    variable status_pages
+    text $page ${page}_brand 78 57 decent 36 text 0 bold
+    label $page ${page}_status 375 86 status 21 soft 440
+    dui add shape oval $page 349 93 361 105 -tags ${page}_dot -fill $palette(mint) -outline {}
+    lappend status_pages $page
 }
 
 proc ::aiden::ui::sheet {page title subtitle {wide 0}} {
@@ -247,7 +243,7 @@ proc ::aiden::ui::sheet {page title subtitle {wide 0}} {
     set x1 2484
     set y1 1330
     if {$wide} {set x 195; set x1 2364; set y 82; set y1 1518}
-    base $page $wide
+    if {!$wide} {base $page}
     panel $page ${page}_shadow [expr {$x-6}] [expr {$y+14}] [expr {$x1+6}] [expr {$y1+18}] inset 42
     panel $page ${page}_panel $x $y $x1 $y1 panel 40
     text $page ${page}_heading [expr {$x+64}] [expr {$y+56}] $title 40 text [expr {$x1-$x-200}] bold
@@ -388,10 +384,11 @@ proc ::aiden::ui::mount_home {} {
     dui add shape oval $page 2204 1194 2450 1440 -tags {aiden_start_core aiden_start} -fill #203D3F -outline #416865 -width 2
     icon $page aiden_play_icon 2330 1318 play 112 mint aiden_start
     hit $page aiden_start_hit 2192 1182 270 270 [list ::aiden::ui::dispatch primary] aiden_start
-    panel $page aiden_stop_surface 2192 1182 2462 1452 stop 48 aiden_stop
+    dui add shape rect $page 2192 1182 2462 1452 -tags {aiden_stop_surface aiden_stop} -fill $palette(stop) -outline $palette(outline) -width 2
     icon $page aiden_stop_icon 2327 1317 stop 112 white aiden_stop
     hit $page aiden_stop_hit 2192 1182 270 270 [list ::aiden::ui::dispatch stop] aiden_stop
-    label $page aiden_primary_name 2194 1472 primary_name 18 soft 278 regular aiden_primary_label
+    label $page aiden_primary_name 2327 1466 primary_name 22 soft 278 bold aiden_primary_label
+    dui item config $page aiden_primary_name -anchor n -justify center
     label $page aiden_operation_note 1280 1472 note 19 warning 875 bold
     icon $page aiden_workflow_icon 2240 1544 espresso 40 soft aiden_idle
     text $page aiden_workflow_caption 2278 1522 Workflow 19 soft 0 regular aiden_idle
@@ -406,28 +403,29 @@ proc ::aiden::ui::mount_plot_pair {page stem x y width height gap group} {
 proc ::aiden::ui::mount_graph {page stem x y width height signal group} {
     variable palette
     variable widgets
-    set graph_x [expr {$x+62}]
-    set graph_width [expr {$width-62}]
+    set graph_x [expr {$x+92}]
+    set graph_width [expr {$width-92}]
+    set tick_font [font 22]
     set w [dui add graph $page $graph_x $y -tags [list aiden_$stem {*}$group] -canvas_width $graph_width -canvas_height $height \
         -background $palette(background) -plotbackground $palette(background) -borderwidth 0 -highlightthickness 0 \
-        -plotborderwidth 0 -plotrelief flat -plotpadx 0 -plotpady 0 -leftmargin 58 -rightmargin 12 -topmargin 23 -bottommargin 33]
+        -plotborderwidth 0 -plotrelief flat -plotpadx 0 -plotpady 0 -leftmargin 58 -rightmargin 45 -topmargin 23 -bottommargin 48]
     set widgets(graph,$stem) $w
     set widgets(signal,$stem) $signal
     $w legend configure -hide yes
-    $w axis configure x -min 0 -max 30 -stepsize 10 -tickfont [font 13] -color $palette(muted) -linewidth 0 -title {} -hide [expr {$signal eq {pressure}}]
+    $w axis configure x -min 0 -max 30 -stepsize 10 -tickfont $tick_font -color $palette(soft) -linewidth 0 -title {} -hide [expr {$signal eq {pressure}}]
     if {$signal eq {pressure}} {set max 9; set step 3; set unit bar} else {set max 4; set step 2; set unit mL/s}
-    $w axis configure y -min 0 -max $max -stepsize $step -tickfont [font 13] -color $palette(muted) -linewidth 0 -title {}
+    $w axis configure y -min 0 -max $max -stepsize $step -tickfont $tick_font -color $palette(soft) -linewidth 0 -title {}
     $w grid configure -hide no -color #2A424D -dashes {2 5} -linewidth 1
     if {[string match preview_* $stem]} {
         set bottom 12
-        if {$signal eq {flow}} {set bottom 44}
+        if {$signal eq {flow}} {set bottom 52}
         $w configure -topmargin [dui::platform::rescale_y 18] -bottommargin [dui::platform::rescale_y $bottom] \
-            -leftmargin [dui::platform::rescale_x 54] -rightmargin [dui::platform::rescale_x 42]
-        $w axis configure x -tickfont [font 14] -majorticks {0 30} -subdivisions 1
-        $w axis configure y -tickfont [font 14] -majorticks [list 0 $max] -subdivisions 1
+            -leftmargin [dui::platform::rescale_x 64] -rightmargin [dui::platform::rescale_x 42]
+        $w axis configure x -majorticks {0 30} -subdivisions 1
+        $w axis configure y -majorticks [list 0 $max] -subdivisions 1
     }
-    text $page aiden_${stem}_unit $x [expr {$y+13}] $unit 13 muted 0 regular $group
-    if {$signal eq {flow}} {text $page aiden_${stem}_seconds [expr {$x+$width-8}] [expr {$y+$height+4}] s 13 muted 0 regular $group}
+    text $page aiden_${stem}_unit $x [expr {$y+13}] $unit 22 soft 0 regular $group
+    if {$signal eq {flow}} {text $page aiden_${stem}_seconds [expr {$x+$width-22}] [expr {$y+$height+4}] s 22 soft 0 regular $group}
     # Each element is bound to BLT vectors in set_graph, never a canvas drawing.
 }
 
@@ -490,7 +488,7 @@ proc ::aiden::ui::mount_profiles {} {
     variable palette
     set page aiden_profiles
     sheet $page Profiles {Preview and bookmark profiles.} 1
-    text $page aiden_search_label 264 342 {Search profiles} 16 muted
+    text $page aiden_search_label 264 333 {Search profiles} 21 soft
     panel $page aiden_search_box 260 385 1275 483 inset 22
     set widgets(search) [dui add entry $page 290 400 -tags aiden_search -canvas_width 925 -canvas_height 68 -font [font 23] \
         -textvariable ::aiden::ui::query -trim 0 -editor_page 0 -background $palette(inset) -foreground $palette(text) \
@@ -501,8 +499,8 @@ proc ::aiden::ui::mount_profiles {} {
     icon $page aiden_search_icon 1231 435 search 40 soft
     button $page aiden_profiles_all 260 507 510 88 All [list ::aiden::ui::filter_favorites 0]
     button $page aiden_profiles_favorites 777 507 498 88 Favorites [list ::aiden::ui::filter_favorites 1]
-    label $page aiden_profiles_count 264 608 chooser_count 16 muted 950
-    set widgets(profiles) [dui add text $page 260 646 -tags aiden_profile_list -canvas_width 996 -canvas_height 665 -font [font 23 bold] \
+    label $page aiden_profiles_count 264 600 chooser_count 21 soft 950
+    set widgets(profiles) [dui add text $page 260 651 -tags aiden_profile_list -canvas_width 996 -canvas_height 660 -font [font 23 bold] \
         -wrap word -background $palette(panel) -foreground $palette(soft) -relief flat -borderwidth 0 -highlightthickness 0 \
         -padx 0 -pady 8 -spacing1 8 -spacing3 8 -cursor arrow -takefocus 1 -exportselection 0]
     set w $widgets(profiles)
@@ -514,7 +512,7 @@ proc ::aiden::ui::mount_profiles {} {
         [dui canvas] bind $tag <B1-Motion> {::aiden::ui::profile_scroll_move %y}
     }
     visibility $page aiden_profile_scroll 0
-    $w tag configure metadata -font [font 16] -foreground $palette(muted) -spacing1 0 -spacing3 12
+    $w tag configure metadata -font [font 20] -foreground $palette(soft) -spacing1 0 -spacing3 12
     bind $w <ButtonPress-1> {::aiden::ui::touch_begin %x %y; break}
     bind $w <B1-Motion> {::aiden::ui::touch_move %x %y; break}
     bind $w <ButtonRelease-1> {::aiden::ui::touch_end %x %y; break}
@@ -527,9 +525,9 @@ proc ::aiden::ui::mount_profiles {} {
     bind $w <KeyPress> {break}
     $w configure -state disabled -yscrollcommand ::aiden::ui::profile_list_scroll
     panel $page aiden_preview_panel 1332 385 2297 1285 inset 29 aiden_profile_preview
-    label $page aiden_preview_type 1376 433 preview_type 19 muted 472 regular aiden_profile_preview
+    label $page aiden_preview_type 1376 432 preview_type 21 soft 472 regular aiden_profile_preview
     label $page aiden_preview_title 1376 486 preview_title 34 text 786 bold aiden_profile_preview
-    label $page aiden_preview_favorite_label 1956 436 preview_favorite 16 soft 209 bold {aiden_profile_preview aiden_profile_bookmark}
+    label $page aiden_preview_favorite_label 1912 434 preview_favorite 21 soft 247 bold {aiden_profile_preview aiden_profile_bookmark}
     icon_button $page aiden_preview_favorite 2172 413 80 bookmark-simple [list ::aiden::ui::favorite_selected] {aiden_profile_preview aiden_profile_bookmark}
     set widgets(preview_description) [dui add text $page 1376 616 -tags {aiden_preview_description aiden_profile_preview} -canvas_width 862 \
         -font [font 19] -wrap word -background $palette(inset) -foreground $palette(soft) -relief flat -borderwidth 0 \
@@ -539,11 +537,11 @@ proc ::aiden::ui::mount_profiles {} {
     bind $widgets(preview_description) <MouseWheel> {%W yview scroll [expr {-(%D / 120)}] units; break}
     bind $widgets(preview_description) <KeyPress> {break}
     $widgets(preview_description) configure -height 4 -state disabled -yscrollcommand ::aiden::ui::description_scroll
-    label $page aiden_preview_drag 1376 809 preview_drag 16 muted 862 regular aiden_profile_preview
-    label $page aiden_preview_metrics 1376 856 preview_metrics 25 soft 865 bold aiden_profile_preview
-    label $page aiden_preview_graph_caption 1376 925 preview_graph_caption 14 muted 850 regular {aiden_preview_signals aiden_profile_preview}
-    mount_plot_pair $page preview 1375 960 860 126 18 {aiden_preview_signals aiden_profile_preview}
-    label $page aiden_preview_notice 1376 1240 preview_notice 15 soft 851 regular aiden_profile_preview
+    label $page aiden_preview_drag 1376 803 preview_drag 21 soft 862 regular aiden_profile_preview
+    label $page aiden_preview_metrics 1376 854 preview_metrics 25 soft 865 bold aiden_profile_preview
+    label $page aiden_preview_graph_caption 1376 913 preview_graph_caption 21 soft 850 regular {aiden_preview_signals aiden_profile_preview}
+    mount_plot_pair $page preview 1375 964 860 122 18 {aiden_preview_signals aiden_profile_preview}
+    label $page aiden_preview_notice 1376 1235 preview_notice 21 soft 815 regular aiden_profile_preview
     label $page aiden_profiles_use_reason 2298 1298 profile_use_reason 18 soft 922
     dui item config $page aiden_profiles_use_reason -anchor ne -justify right
     button $page aiden_profiles_native 1376 1379 404 86 {Open native profiles} [list ::aiden::ui::open_native_profiles] 0 aiden_profile_native_action
@@ -837,7 +835,7 @@ proc ::aiden::ui::render {snapshotDict} {
             set tone warning
             if {[boolean $snapshot ready]} {set tone mint}
             if {[get $snapshot readiness {}] in {offline disconnected unknown sleeping sleep}} {set tone muted}
-            foreach page $::aiden::ui::pages {dui item config $page ${page}_dot -fill $::aiden::ui::palette($tone)}
+            foreach page $::aiden::ui::status_pages {dui item config $page ${page}_dot -fill $::aiden::ui::palette($tone)}
         }
         enabled aiden_scale aiden_scale_tare [boolean $scale can_tare [boolean $snapshot can_tare]]
         enabled aiden_status aiden_status_wake [boolean $snapshot can_wake]
@@ -858,7 +856,7 @@ proc ::aiden::ui::render_home_layout {} {
     variable snapshot
     variable data
     variable palette
-    variable pages
+    variable status_pages
     set phase [get $snapshot phase unknown]
     set mode [normalized_mode [get $snapshot mode espresso]]
     set operating [active]
@@ -955,7 +953,7 @@ proc ::aiden::ui::render_home_layout {} {
     set color $palette(mint)
     if {!$ready} {set color $palette(warning)}
     if {[get $snapshot readiness {}] in {offline disconnected unknown sleeping sleep}} {set color $palette(muted)}
-    foreach page $pages {dui item config $page ${page}_dot -fill $color}
+    foreach page $status_pages {dui item config $page ${page}_dot -fill $color}
     set icon_name $mode
     if {$mode eq {flush}} {set icon_name shower}
     replace_icon aiden_home aiden_next_mode_icon $icon_name 112 mint
@@ -1316,7 +1314,7 @@ proc ::aiden::ui::search_layout {focused} {
     visibility aiden_profiles aiden_search_actions $focused
     refresh_profile_actions
     foreach id [dui item get aiden_profiles aiden_profile_list] {
-        [dui canvas] itemconfigure $id -height [dui::platform::rescale_y [expr {$focused ? 210 : 665}]]
+        [dui canvas] itemconfigure $id -height [dui::platform::rescale_y [expr {$focused ? 210 : 660}]]
     }
     profile_list_scroll {*}[$widgets(profiles) yview]
     # The description/graphs restore only if the selected record supports them.
@@ -1493,11 +1491,11 @@ proc ::aiden::ui::render_catalog {} {
         set data(preview_description) [get $record description {}]
         set data(preview_metrics) [join [profile_measurements $record 1] {    }]
         set data(preview_notice) {Preview only · no changes applied}
-        if {[boolean $record current]} {set data(preview_notice) {Current profile · existing adjustments stay in place}}
+        if {[boolean $record current]} {set data(preview_notice) {Current profile · adjustments kept}}
         if {![boolean $record available 1] || ![boolean $record applyable 1]} {
             set reason [first $record {error reason} {Profile unavailable}]
             append data(preview_description) "\n\n$reason"
-            set data(preview_notice) {Choose this profile in the native browser.}
+            set data(preview_notice) {Select in the native browser.}
             if {![boolean $record available 1]} {set data(preview_notice) {Profile unavailable · details above}}
         }
     }
@@ -2087,7 +2085,8 @@ proc ::aiden::ui::mount_pending_stop {{instruction_pages {ghc_espresso ghc_steam
             -fill $palette(stop) -outline $palette(stop_outline)
         icon $page aiden_pending_stop_icon 2327 1317 stop 112 white
         set widgets(pending_stop,$page) [hit $page aiden_pending_stop_hit 2192 1182 270 270 [list ::aiden::ui::dispatch stop]]
-        text $page aiden_pending_stop_name 2194 1472 Stop 15 soft 270
+        text $page aiden_pending_stop_name 2327 1466 Stop 22 soft 270 bold
+        dui item config $page aiden_pending_stop_name -anchor n -justify center
         incr count
     }
     return $count

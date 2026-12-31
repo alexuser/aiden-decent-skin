@@ -9,7 +9,9 @@ source [file join $root app.tcl]
 namespace eval ::fixture {
     variable calls {}; variable screen aiden_home; variable state {}; variable recipes 0
     variable snapshot_failure 0; variable recipe_failure 0; variable render_failures 0
+    variable native_destination {}
 }
+namespace eval ::aiden::distribution {variable fallback_off 0}
 namespace eval ::aiden::core {
     proc snapshot {} {
         if {$::fixture::snapshot_failure} {error {synthetic snapshot failure}}
@@ -63,7 +65,13 @@ proc dui {args} {
     return $::fixture::screen
 }
 proc page_show {page} {error {Unexpected user-present write through page_show}}
-proc page_change_due_to_de1_state_change {state} {lappend ::fixture::calls [list native_state $state]}
+proc page_change_due_to_de1_state_change {state} {
+    lappend ::fixture::calls [list native_state $state]
+    if {[info exists ::fixture::native_destination] && $::fixture::native_destination ne {}} {
+        set ::fixture::screen $::fixture::native_destination
+        dict set ::fixture::state current_page $::fixture::screen
+    }
+}
 proc reset_fixture {{state idle}} {
     if {$::aiden::app::timer ne {}} {after cancel $::aiden::app::timer}
     if {$::aiden::app::hold_timer ne {}} {after cancel $::aiden::app::hold_timer}
@@ -75,6 +83,8 @@ proc reset_fixture {{state idle}} {
     foreach flag {snapshot_failure recipe_failure render_failures} {set ::fixture::$flag 0}
     set ::fixture::calls {}
     set ::fixture::screen aiden_home
+    set ::fixture::native_destination {}
+    set ::aiden::distribution::fallback_off 0
     set ::aiden::app::native_view 0
     set ::aiden::app::notice {}
     set ::aiden::app::notice_text {}
@@ -123,6 +133,65 @@ test ghc-native-destination-1 {Restore instructions from off, but preserve nativ
     rename ::fixture::saved_native_state_change ::page_change_due_to_de1_state_change
     set screens
 } -result {ghc_espresso machine_warning}
+test native-idle-return-1 {Return from the saver or a cleared native warning to Aiden Home} -body {
+    set results {}
+    foreach previous {saver tankempty refill no_ac} {
+        reset_fixture
+        set ::aiden::distribution::fallback_off 1
+        set ::fixture::screen $previous
+        set ::fixture::native_destination off
+        dict set ::fixture::state faulted 0
+        dict set ::fixture::state flow_confirmed 0
+        # Match the installed native listener order. Idle confirmation is queued
+        # before the native handler selects its destination, and runs afterward.
+        after idle [list after 0 {dict set ::fixture::state idle_verified 1}]
+        ::aiden::app::state_change Idle
+        set selected $::fixture::screen
+        update
+        lappend results [list $selected $::fixture::screen $::fixture::calls]
+    }
+    set results
+} -result [lrepeat 4 {off aiden_home {{native_state Idle}}}]
+test native-idle-return-2 {Keep native destinations, user choices and unverified states} -body {
+    set results {}
+    foreach condition {warning settings native_off original_view native_settings descale fault unverified
+            context_mismatch different_page disconnected pending flow unsafe_sample late_warning} {
+        reset_fixture
+        set ::aiden::distribution::fallback_off 1
+        set ::fixture::screen saver
+        set ::fixture::native_destination off
+        set ::fixture::state [dict merge $::fixture::state {
+            faulted 0 flow_confirmed 0 flow_ended 0 idle_verified 1
+        }]
+        switch -- $condition {
+            warning {set ::fixture::native_destination tankempty}
+            settings {set ::fixture::native_destination settings_4}
+            native_off {set ::aiden::distribution::fallback_off 0}
+            original_view {set ::aiden::app::native_view 1}
+            native_settings {set ::fixture::screen settings_4}
+            descale {set ::fixture::screen descalewarning}
+            fault {dict set ::fixture::state faulted 1}
+            unverified {dict set ::fixture::state idle_verified 0}
+            context_mismatch {dict set ::fixture::state context_verified 0}
+            different_page {after idle {dict set ::fixture::state current_page settings_4}}
+            disconnected {
+                dict set ::fixture::state connected 0
+                dict set ::fixture::state editable 0
+            }
+            pending {
+                dict set ::fixture::state pending stop
+                dict set ::fixture::state editable 0
+            }
+            flow {dict set ::fixture::state flow_confirmed 1}
+            unsafe_sample {set ::fixture::snapshot_failure 1}
+            late_warning {after idle {set ::fixture::screen no_ac}}
+        }
+        ::aiden::app::state_change Idle
+        update
+        lappend results $::fixture::screen
+    }
+    set results
+} -result {tankempty settings_4 off off off off off off off off off off off off no_ac}
 test navigation-1 {Changing modes only prepares one} -body {
     reset_fixture
     ::aiden::app::action mode steam

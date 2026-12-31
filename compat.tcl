@@ -4,6 +4,7 @@ namespace eval ::aiden::distribution {
     variable status [dict create status unloaded]
     variable active 0
     variable native_includes_loaded 0
+    variable fallback_off 0
     variable problem {}
 }
 
@@ -25,6 +26,7 @@ proc ::aiden::distribution::load {root} {
     variable active
     variable status
     variable native_includes_loaded
+    variable fallback_off
     if {$active} {return $status}
     set skin_root $root
     source [file join $root dependency-manifest.tcl]
@@ -52,6 +54,7 @@ proc ::aiden::distribution::load {root} {
         dui add dbutton off 810 1030 -bwidth 940 -bheight 170 -shape round_outline \
             -fill #ffffff -outline #ffffff -label_fill #10382e -label {Choose a skin} \
             -command ::aiden::distribution::choose_skin
+        set fallback_off 1
     } else {
         # Keep native controls and add only a bounded return target.
         dui add dbutton off 1800 12 -bwidth 360 -bheight 88 -shape round_outline \
