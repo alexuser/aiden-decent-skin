@@ -310,9 +310,9 @@ proc ::aiden::ui::mount_home {} {
     hit $page aiden_scale_hit 1857 371 613 170 [list ::aiden::ui::dispatch scale] aiden_scale_ready
     # Keep the full weight line separate from the tare control and its hit area.
     icon_button $page aiden_tare 2302 570 168 tare [list ::aiden::ui::dispatch tare] aiden_scale_ready
-    label $page aiden_readiness_title 1950 385 readiness_title 33 soft 450 bold aiden_readiness
-    label $page aiden_readiness_detail 1950 468 readiness_detail 21 muted 450 regular aiden_readiness
-    hit $page aiden_readiness_hit 1890 346 588 225 [list ::aiden::ui::dispatch status] aiden_readiness
+    label $page aiden_readiness_title 1920 365 readiness_title 28 soft 540 bold aiden_readiness
+    label $page aiden_readiness_detail 1920 522 readiness_detail 21 soft 540 regular aiden_readiness
+    hit $page aiden_readiness_hit 1890 346 588 330 [list ::aiden::ui::dispatch status] aiden_readiness
 
     label $page aiden_active_profile 88 200 profile_title 28 text 610 bold aiden_active
     label $page aiden_timer 730 136 timer 94 text 485 bold aiden_active
