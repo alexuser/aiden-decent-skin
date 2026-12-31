@@ -1,9 +1,9 @@
 # Validation status
 
-**0.1.0-alpha.2 is a developer preview. It has no live machine validation.
+**0.1.0-alpha.2 is a developer preview. Live flow and Stop remain unverified.
 App-update survival is untested.**
 
-The tablet tests ran with BLE and USB disabled. Live Start, Stop, Stop retry,
+Isolated tablet runs disabled BLE and USB. Live Start, Stop, Stop retry,
 GHC handoff and transport timing remain unverified. Profile writes, state-file
 recovery and full rollback also need tests on the installed app.
 
@@ -101,3 +101,26 @@ The isolated launcher and files were removed. The original app reconnected
 to the machine and scale. No physical Stop, brewing, profile writes,
 app update, rollback or 1280×800 device test was performed.
 Later UI changes require another device check.
+
+## December 31 follow-up for issue #1
+
+The supervised connection check used `fa93201` on the Samsung. The DE1
+reported ready. Aiden and DSx2 showed the same cup weight. Aiden tracked
+the weight change when the cup was removed. No flow was requested.
+
+The desktop nightly 1.46.1.329 rendered nine pages at 1280×800 on
+`201e09f`. The Stop waiting and retry views used simulated data.
+A disposable skin switch from `8cd6d6a` to `201e09f` and back preserved
+the hashes of 43 bundled profiles, a test history file and the favorites
+file. This check did not test the app updater.
+
+On the same nightly, all 1,423 skin files on the isolated Samsung matched
+the package for `866b6b5`. The test settings specified 1920×1200 after
+an initial launch without screen dimensions failed in DUI. The second
+launch reached all nine Aiden pages across two profiles. A scripted
+recipe correctly refused a direct edit. A standard recipe showed an
+empty dose field with a ratio hint. The All and Favorites filters showed
+the selected tab. Native espresso and group-head pages had no Aiden
+refresh timer or execution traces. DSx2 reconnected to the DE1 and scale
+after cleanup. The graph rounding fix and refreshed chooser thumbnails
+postdate this tablet run.
