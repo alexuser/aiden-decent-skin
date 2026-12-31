@@ -140,6 +140,17 @@ test explicit-start-1 {Explicit Start sends the selected physical mode} -body {
     ::aiden::app::action primary
     set ::fixture::calls
 } -result {{command start water}}
+test status-devices-1 {Offline setup opens native Devices without a machine command} -body {
+    reset_fixture
+    dict set ::fixture::state connected 0
+    dict set ::fixture::state editable 0
+    set available [dict get [::aiden::app::sample] can_devices]
+    dict set ::fixture::state pending stop
+    set locked [dict get [::aiden::app::sample] can_devices]
+    dict set ::fixture::state pending {}
+    ::aiden::app::action devices
+    list $available $locked $::fixture::calls
+} -result {1 0 {{route scale} cancel}}
 test safe-route-1 {Original UI route enables native presentation} -body {
     reset_fixture
     ::aiden::app::action original_skin
@@ -460,6 +471,14 @@ test primary-noncore-sleep-1 {Fresh Sleep with an optional sample error cannot f
     ::aiden::app::action primary
     list $::fixture::calls [::fixture::poll_count]
 } -result {{} 1}
+
+test stop-failed-on-instruction-1 {Stop read failure exposes feedback without claiming delivery} -body {
+    reset_fixture
+    set ::fixture::screen ghc_espresso
+    set ::fixture::snapshot_failure 1
+    ::aiden::app::action stop
+    list $::fixture::screen $::fixture::calls [dict get $::fixture::rendered status]
+} -result {aiden_home {} {Machine state unavailable}}
 
 test primary-fallback-core-error-1 {Earlier active presentation cannot authorize Stop when the fresh core read also fails} -setup {
     reset_fixture

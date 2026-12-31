@@ -191,4 +191,114 @@ foreach {width height} {1920 1200 1280 800} {
     } -result {{normal hidden} {hidden normal hidden} {primary stop}}
 }
 
+test navigation-utilities-1 {Home links and each Utilities tile dispatch their registered destinations} -body {
+    ::layout::home
+    set ::fixture::actions {}
+    foreach tag {aiden_status_hit aiden_history_hit aiden_utilities_hit aiden_workflow_hit aiden_ready_graph_detail} {
+        if {![::fixture::tap aiden_home $tag]} {error "Cannot tap $tag"}
+    }
+    ::aiden::ui::show utilities
+    for {set index 0} {$index < 9} {incr index} {
+        if {![::fixture::tap aiden_utilities aiden_utility_$index]} {error "Cannot tap utility $index"}
+    }
+    ::fixture::tap aiden_utilities aiden_utilities_done
+    set ::fixture::actions
+} -result {status history utilities workflow graph maintenance calibration devices history workflow advanced extensions sleep original_skin close}
+
+test navigation-workflow-1 {Every workflow can be selected and Apply dispatches the selected ID} -body {
+    ::layout::home
+    ::aiden::ui::show workflow
+    set ::fixture::actions {}
+    foreach id {espresso latte americano steam} {::fixture::tap aiden_workflow aiden_workflow_$id}
+    ::fixture::tap aiden_workflow aiden_workflow_use
+    ::fixture::tap aiden_workflow aiden_workflow_cancel
+    set ::fixture::actions
+} -result {{workflow_select espresso} {workflow_select latte} {workflow_select americano} {workflow_select steam} {workflow_apply steam} workflow_cancel}
+
+test navigation-modes-1 {Operation choices and the corresponding settings dispatch their exact mode IDs} -body {
+    ::layout::home
+    set ready $::aiden::ui::snapshot
+    set ::fixture::actions {}
+    foreach mode {espresso flush steam water} {
+        ::fixture::tap aiden_home aiden_mode_$mode
+        if {$mode ne {espresso}} {
+            ::aiden::ui::render [dict replace $ready mode $mode]
+            ::fixture::tap aiden_home aiden_mode_settings_hit
+        }
+    }
+    set ::fixture::actions
+} -result {{mode espresso} {mode flush} {mode_settings flush} {mode steam} {mode_settings steam} {mode water} {mode_settings water}}
+
+test navigation-status-1 {Connection loss disables Start and leaves an explicit Devices route} -body {
+    ::layout::home
+    set ready $::aiden::ui::snapshot
+    set ::fixture::actions {}
+    ::aiden::ui::render [dict replace $ready phase unknown-or-blocked status {Connection lost} ready 0 \
+        connected 0 can_devices 1 primary_action wait primary_enabled 0]
+    set offline [list $::aiden::ui::data(readiness_title) [::fixture::tap aiden_home aiden_readiness_hit] \
+        [::fixture::tap aiden_home aiden_start_hit]]
+    ::aiden::ui::show status
+    ::fixture::tap aiden_status aiden_status_devices
+    set wake_offline [::fixture::tap aiden_status aiden_status_wake]
+    ::aiden::ui::render [dict replace $ready phase unknown-or-blocked status Sleeping ready 0 \
+        can_wake 1 primary_action wake primary_enabled 1]
+    ::fixture::tap aiden_status aiden_status_wake
+    ::fixture::tap aiden_status aiden_status_done
+    list $offline $wake_offline $::fixture::actions
+} -result {{{Connection lost} 1 0} 0 {status devices wake close}}
+
+test navigation-scale-1 {Scale renders live zero, stale and unavailable weights and gates Tare} -body {
+    ::layout::home
+    set ready $::aiden::ui::snapshot
+    set ::fixture::actions {}
+    ::fixture::tap aiden_home aiden_scale_hit
+    ::fixture::tap aiden_home aiden_tare
+    ::aiden::ui::show scale
+    set zero $::aiden::ui::data(scale_reading)
+    ::fixture::tap aiden_scale aiden_scale_tare
+    ::aiden::ui::render [dict replace $ready scale [dict create weight 12.3 quality stale can_tare 0]]
+    set stale $::aiden::ui::data(scale_reading)
+    set stale_tare [::fixture::tap aiden_scale aiden_scale_tare]
+    ::aiden::ui::render [dict replace $ready scale [dict create quality unavailable can_tare 0 state disconnected]]
+    set unavailable $::aiden::ui::data(scale_reading)
+    set disconnected_tare [::fixture::tap aiden_scale aiden_scale_tare]
+    ::fixture::tap aiden_scale aiden_scale_pair
+    ::fixture::tap aiden_scale aiden_scale_done
+    list $zero $stale $unavailable $stale_tare $disconnected_tare $::fixture::actions
+} -result {{0.0 g} {12.3 g · stale} {— g} 0 0 {scale tare tare scale_reconnect close}}
+
+test operation-stop-retry-1 {The Stop callback stays disabled until the screen offers an explicit retry} -body {
+    ::layout::home
+    set ::fixture::actions {}
+    set waiting [dict replace $::aiden::ui::snapshot phase stop-requested status {Stop requested} \
+        busy 1 ready 0 stop_available 1 primary_action stop primary_enabled 0]
+    ::aiden::ui::render $waiting
+    set pending [list $::aiden::ui::data(status) [::fixture::tap aiden_home aiden_stop_hit]]
+    ::aiden::ui::render [dict replace $waiting status {Stop unconfirmed. Tap Stop to retry.} primary_enabled 1]
+    set retry [list $::aiden::ui::data(status) [::fixture::tap aiden_home aiden_stop_hit]]
+    list $pending $retry [::fixture::state aiden_home aiden_start_hit] $::fixture::actions
+} -result {{{Stop requested} 0} {{Stop unconfirmed. Tap Stop to retry.} 1} hidden stop}
+
+test operation-result-1 {Settling and completed Flush use current data before restoring the retained espresso} -body {
+    ::layout::home
+    set ready $::aiden::ui::snapshot
+    set ::fixture::actions {}
+    set retained_graph [list [dict create elapsed 0 pressure 8] [dict create elapsed 1 pressure 9]]
+    set retained [dict create profile_title {Gentle and sweet} elapsed 28.1 weight 36.1 weight_quality live graph_samples $retained_graph]
+    set settling_graph [dict create elapsed {0 1} pressure {1 2}]
+    set flush [dict replace $ready mode flush result $retained result_state Saved stop_available 0]
+    ::aiden::ui::render [dict replace $flush phase settling status {Settling weight} elapsed 10.1 weight 24.8 \
+        busy 1 ready 0 primary_action wait primary_enabled 0 graph $settling_graph]
+    set settling [list $::aiden::ui::data(status) $::aiden::ui::data(timer) $::aiden::ui::data(weight) \
+        [dict get $::fixture::vectors ::aiden::ui::v_home_pressure_y0] [::fixture::tap aiden_home aiden_start_hit]]
+    set flush_graph [list [dict create elapsed 0 pressure 2] [dict create elapsed 1 pressure 3]]
+    ::aiden::ui::render [dict replace $flush phase result status {Result finalized} elapsed 10.1 weight 25.1 \
+        primary_action continue operation_result [dict create graph_samples $flush_graph] operation_result_state Complete]
+    set finalized [list $::aiden::ui::data(status) $::aiden::ui::data(timer) $::aiden::ui::data(weight) \
+        [dict get $::fixture::vectors ::aiden::ui::v_home_pressure_y0] $::aiden::ui::data(primary_name) \
+        [::fixture::state aiden_home aiden_stop_hit] [::fixture::tap aiden_home aiden_start_hit]]
+    ::aiden::ui::render [dict replace $flush phase next-mode-prepared mode steam]
+    list $settling $finalized [dict get $::fixture::vectors ::aiden::ui::v_home_pressure_y0] $::fixture::actions
+} -result {{{Settling weight} 10.1 24.8 {1 2} 0} {{Flush · Complete} 10.1 25.1 {2 3} Continue hidden 1} {8 9} primary}
+
 cleanupTests

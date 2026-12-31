@@ -115,9 +115,14 @@ proc ::aiden::distribution::failure {root error options} {
         if {![dui page exists aiden_dependency_error]} {dui page add aiden_dependency_error}
         dui add dtext aiden_dependency_error 1280 350 -anchor center -width 2100 \
             -font_size 28 -fill #222222 -text {Aiden could not activate}
+        set guidance {Aiden could not start. Choose another skin or reinstall missing files.}
+        if {[dict exists $options -aiden_state_file]} {
+            set path [dict get $options -aiden_state_file]
+            set guidance "Close de1app and back up $path. Move that file out of the Aiden folder, then restart. Its saved preferences will reset."
+        }
         dui add dtext aiden_dependency_error 1280 650 -anchor center -width 2100 \
             -font_size 18 -fill #222222 \
-            -text {Aiden could not start. Choose another skin or reinstall missing files. If recipe-state.tcl or workflow-state.tcl is damaged, back up the file in Aiden's data folder before repair.}
+            -text $guidance
         dui add dbutton aiden_dependency_error 700 1050 -bwidth 1100 -bheight 160 \
             -shape round_outline -fill #10382e -outline #10382e -label_fill #ffffff \
             -label {Choose another skin} -command ::aiden::distribution::choose_skin

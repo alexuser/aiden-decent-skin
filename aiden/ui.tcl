@@ -399,7 +399,7 @@ proc ::aiden::ui::mount_recipe {} {
     variable widgets
     variable palette
     set page aiden_recipe
-    sheet $page Recipe {Your saved profile stays unchanged. Connect and wait for Ready to apply edits.}
+    sheet $page Recipe {Connect and wait for Ready to apply edits.}
     set i 0
     foreach {field title unit} {dose Dose g yield Yield g temperature Temperature °C} {
         set x [expr {1035+$i*451}]
@@ -534,7 +534,7 @@ proc ::aiden::ui::mount_status {} {
     sheet $page Machine {Readiness and recovery use the installed machine state.}
     label $page aiden_status_context_title 1035 598 status_title 46 text 1320 bold
     label $page aiden_status_context_detail 1035 741 status_detail 25 soft 1320
-    button $page aiden_status_reconnect 1035 964 385 90 Reconnect [list ::aiden::ui::dispatch machine_reconnect]
+    button $page aiden_status_devices 1035 964 385 90 Devices [list ::aiden::ui::dispatch devices]
     button $page aiden_status_wake 1450 964 390 90 {Wake machine} [list ::aiden::ui::dispatch wake]
     button $page aiden_status_recovery 1870 964 548 90 {Recovery details} [list ::aiden::ui::dispatch recovery]
     button $page aiden_status_done 1035 1186 223 86 Done [list ::aiden::ui::cancel $page]
@@ -701,6 +701,9 @@ proc ::aiden::ui::render {snapshotDict} {
         if {$scale_weight eq {}} {set data(scale_note) {The scale reading is unavailable. A missing reading is never zero.}} else {set data(scale_note) {Tare with the cup in place, before starting.}}
     }
     if {$scale_quality eq {stale}} {append data(idle_weight) { · stale}; append data(scale_reading) { · stale}}
+    if {[get $snapshot phase] eq "result" && [get $snapshot operation_result_state] ne {}} {
+        set data(status) "[mode_name [get $snapshot mode]] · [get $snapshot operation_result_state]"
+    }
     set data(status_title) $data(status)
     set data(status_detail) [first $snapshot {status_detail readiness_detail reason} {Waiting for an authoritative machine state.}]
     set data(readiness_title) $data(status_title)
@@ -739,7 +742,11 @@ proc ::aiden::ui::render {snapshotDict} {
         if {([active] || [boolean $snapshot busy]) && $current_page ne {aiden_home} && [string match aiden_* [dui page current]]} {show aiden_home}
         if {$current_page in {aiden_home aiden_graph}} {render_home_layout}
         set graph [get $snapshot graph {}]
-        if {$result ne {} && ![active]} {
+        # A completed rinse may coexist with a retained espresso. Keep the
+        # current operation on screen until preparation of the next mode.
+        if {[get $snapshot phase] in {flow-ended settling result complete}} {
+            set graph [first [get $snapshot operation_result] {graph_samples graph samples} $graph]
+        } elseif {$result ne {} && ![active]} {
             set graph [first $result {graph_samples graph samples} $graph]
         }
         if {$current_page in {aiden_home aiden_graph}} {set_graph $graph}
@@ -752,7 +759,7 @@ proc ::aiden::ui::render {snapshotDict} {
         enabled aiden_scale aiden_scale_tare [boolean $scale can_tare [boolean $snapshot can_tare]]
         enabled aiden_status aiden_status_wake [boolean $snapshot can_wake]
         enabled aiden_status aiden_status_sleep [boolean $snapshot can_sleep]
-        enabled aiden_status aiden_status_reconnect [boolean $snapshot can_reconnect]
+        enabled aiden_status aiden_status_devices [boolean $snapshot can_devices]
         enabled aiden_status aiden_status_recovery [boolean $snapshot can_recover]
         enabled aiden_profiles aiden_profiles_use [expr {[selected_record] ne {} && [boolean [selected_record] applyable 1] && [boolean [selected_record] available 1] && [commit_allowed]}]
         enabled aiden_recipe {aiden_recipe_apply aiden_recipe_copy aiden_copy_save aiden_recipe_reset} [commit_allowed]

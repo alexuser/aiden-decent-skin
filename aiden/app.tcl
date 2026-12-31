@@ -59,7 +59,7 @@ proc ::aiden::app::failed_snapshot {problem} {
         set enabled [get $safe primary_enabled 0]
     }
     return [dict merge $safe [dict create state unknown ready 0 editable 0 can_edit 0 \
-        context_verified 0 can_wake 0 can_sleep 0 can_reconnect 0 can_recover 0 can_tare 0 \
+        context_verified 0 can_wake 0 can_sleep 0 can_devices 0 can_recover 0 can_tare 0 \
         auto_handoff_available 0 primary_action $intent primary_enabled $enabled \
         primary_name [expr {$intent eq "stop" ? {Stop} : {Not ready}}] \
         status {Machine state unavailable} status_detail {Aiden could not refresh the screen. Use physical Stop if needed.} \
@@ -72,10 +72,13 @@ proc ::aiden::app::boot {} {
     variable started
     if {$started} {return}
     if {[catch {
+        set loading recipe-state.tcl
         ::aiden::recipe::configure -profile_dir [file join [data_directory] profiles] \
             -state_file [file join $::aiden::root recipe-state.tcl]
+        set loading workflow-state.tcl
         ::aiden::modes::configure -state_file [file join $::aiden::root workflow-state.tcl]
         ::aiden::modes::workflow load
+        set loading {}
         ::aiden::core::install_event_hooks 0
         ::aiden::lifecycle::reset
         sync_workflow
@@ -103,6 +106,9 @@ proc ::aiden::app::boot {} {
                 [namespace which -command ::aiden::distribution::boot_failure] ne {}} {
             set started 0
             pause
+            if {[info exists loading] && $loading ne {}} {
+                dict set options -aiden_state_file [file join $::aiden::root $loading]
+            }
             ::aiden::distribution::boot_failure $problem $options
         }
     }
@@ -176,7 +182,9 @@ proc ::aiden::app::sample {} {
     dict set snapshot can_edit [expr {![get $snapshot busy 0]}]
     dict set snapshot can_wake $can_wake
     dict set snapshot can_sleep [expr {[get $native editable 0] && [get $native pending] eq {}}]
-    dict set snapshot can_reconnect 0
+    dict set snapshot can_devices [expr {[get $native context_verified 0] &&
+        [get $native pending] eq {} && ![get $native native_finalization_pending 0] &&
+        (![get $native connected 0] || [get $native editable 0] || $can_wake)}]
     dict set snapshot can_recover [expr {![get $snapshot busy 0]}]
     dict set snapshot graph [get $native graph_vectors]
     dict set snapshot readiness [get $native state]
@@ -266,6 +274,7 @@ proc ::aiden::app::tick {} {
         report $problem $options
         if {$hold_timer ne {}} {after cancel $hold_timer; set hold_timer {}}
         set last_snapshot [failed_snapshot $problem]
+        dict set last_snapshot note {Cannot verify machine state or Stop delivery.}
         # A second render handles a transient renderer error. Persistent UI
         # errors remain reported; no callback or retry sends a machine command.
         catch {::aiden::ui::render $last_snapshot}
@@ -292,19 +301,21 @@ proc ::aiden::app::route {target} {
     set native_view 1
 }
 
-proc ::aiden::app::dispatch_operation {intent args} {
+proc ::aiden::app::show_stop_feedback {} {
     # The native group-head instruction can show our explicit Stop while
     # polling and transport observation are suspended. Return to the
     # operating screen to observe the write and fresh Idle read. A UI or
     # observer failure must never prevent dispatch or cause a second Stop.
-    if {$intent eq "stop"} {
-        catch {
-            if {[::dui page current] in {ghc_espresso ghc_steam ghc_hotwater ghc_flush espresso steam water hotwaterrinse steamrinse}} {
-                ::aiden::ui::show aiden_home
-                if {[visible]} {::aiden::core::set_transport_visible 1}
-            }
+    catch {
+        if {[::dui page current] in {ghc_espresso ghc_steam ghc_hotwater ghc_flush espresso steam water hotwaterrinse steamrinse}} {
+            ::aiden::ui::show aiden_home
+            if {[visible]} {::aiden::core::set_transport_visible 1}
         }
     }
+}
+
+proc ::aiden::app::dispatch_operation {intent args} {
+    if {$intent eq "stop"} {show_stop_feedback}
     if {[catch {::aiden::core::command $intent {*}$args} problem options]} {
         set observed [::aiden::core::snapshot]
         # Empty transport state proves the core guard rejected before dispatch.
@@ -419,7 +430,6 @@ proc ::aiden::app::action {name args} {
             recovery {route machine}
             maintenance - calibration {route machine}
             scale_reconnect {::aiden::core::command reconnect_scale}
-            machine_reconnect {error {Use Devices to reconnect the machine}}
             mode_settings {
                 set mode [lindex $args 0]
                 set mode_draft [::aiden::modes::begin $mode]
@@ -450,6 +460,9 @@ proc ::aiden::app::action {name args} {
             }
             default {error "Unsupported Aiden action: $name"}
         }
-    } problem options]} {report $problem $options}
+    } problem options]} {
+        if {$name eq "stop"} {show_stop_feedback}
+        report $problem $options
+    }
     tick
 }

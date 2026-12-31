@@ -421,12 +421,16 @@ set native_profile [dict create settings_profile_type settings_2a preinfusion_ti
 set preview [::aiden::ui::profile_graph [dict create profile $native_profile]]
 assert {[lindex [dict get $preview elapsed] end]==66} {Configured stage time limits were invented}
 assert {[dict get $preview flow] eq {8 8 {} {} {}}} {Unspecified preview flow was replaced with zero}
-dui page add ghc_espresso
-dui page add ghc_steam
-assert {[::aiden::ui::mount_pending_stop]==2} {Native GHC Stop overlays did not mount}
-assert {[::aiden::ui::mount_pending_stop]==2} {Native GHC Stop overlays were not idempotent}
-set ghc_stop [dict get $::fixture::commands ghc_espresso,aiden_pending_stop_hit]
-assert {$ghc_stop eq {::aiden::ui::dispatch stop}} {Native pending Stop did not use the explicit dispatcher}
+set ghc_pages {ghc_espresso ghc_steam ghc_flush ghc_hotwater}
+foreach page $ghc_pages {dui page add $page}
+assert {[::aiden::ui::mount_pending_stop]==4} {Native GHC Stop overlays did not mount}
+assert {[::aiden::ui::mount_pending_stop]==4} {Native GHC Stop overlays were not idempotent}
+set action_count [llength $::fixture::actions]
+foreach page $ghc_pages {
+    dui page show $page
+    assert {[::fixture::tap $page aiden_pending_stop_hit]} "Cannot tap native Stop on $page"
+}
+assert {[lrange $::fixture::actions $action_count end] eq {stop stop stop stop}} {A native GHC overlay did not dispatch explicit Stop}
 ::aiden::ui::render $snapshot
 ::aiden::ui::show profiles
 set ::fixture::hidden_render_calls 0

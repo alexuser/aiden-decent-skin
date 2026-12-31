@@ -329,7 +329,7 @@ test wrapper-recovery-state-1 {Damaged Aiden state is preserved with backup guid
             error "Damaged $name did not open recovery"
         }
         set message [$p eval {join $::fixture::recovery_text { }}]
-        foreach expected {recipe-state.tcl workflow-state.tcl {back up}} {
+        foreach expected [list $state_file {back up} {Move that file} {preferences will reset}] {
             if {[string first $expected $message] < 0} {
                 error "Recovery did not explain $expected"
             }
