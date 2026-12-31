@@ -466,7 +466,7 @@ assert {[dict get $::fixture::vectors ::aiden::ui::v_home_pressure_x1] eq {3 4}}
 ::aiden::ui::vector external_pressure {0 1 2}
 ::aiden::ui::vector external_flow {0 1 2}
 ::aiden::ui::set_graph [dict create elapsed ::aiden::ui::v_external_time pressure ::aiden::ui::v_external_pressure flow ::aiden::ui::v_external_flow]
-::aiden::ui::set_graph [dict create elapsed {0 220} pressure {0 11.0} flow {0 8}] preview
+::aiden::ui::set_graph [dict create elapsed {0 220} pressure {0 11} flow {0 8}] preview
 set preview_flow $::aiden::ui::widgets(graph,preview_flow)
 set preview_pressure $::aiden::ui::widgets(graph,preview_pressure)
 set home_flow $::aiden::ui::widgets(graph,active_flow)

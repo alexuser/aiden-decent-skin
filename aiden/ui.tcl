@@ -1714,7 +1714,7 @@ proc ::aiden::ui::set_graph {graphDict {context home}} {
         foreach value $extent_values {
             if {![finite $value]} {continue}
             set ymin [expr {min($ymin,floor($value))}]
-            set ymax [expr {max($ymax,ceil($value/$ystep)*$ystep)}]
+            set ymax [expr {max($ymax,ceil(double($value)/$ystep)*$ystep)}]
         }
         set segments {}
         if {$external} {
