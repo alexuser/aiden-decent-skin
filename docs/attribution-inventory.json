@@ -210,11 +210,11 @@
     ]
   },
   "chooser": {
-    "source": "2026-12-31 Samsung SM-X218U, isolated nightly 1.46.1.329, Aiden 866b6b5 Profiles with bundled examples only. Approved chooser thumbnails only. No raw capture.",
+    "source": "2026-12-31 Samsung SM-X218U, isolated nightly 1.46.1.329, Aiden 8245723 Profiles with bundled examples only. Approved chooser thumbnails only. No raw capture.",
     "files": {
-      "1280x800/icon.jpg": "bd03a16181107ac7396e5ab7157ab2e54c0325b9c218eb44e181cfd232e8dbfa",
-      "1920x1200/icon.jpg": "83af7db31c06eac6b1b0cf190349be8444f759d66caa16ff82795504917e19e9",
-      "2560x1600/icon.jpg": "5f1dd7c1bac2401f76a9b64e9e574e77bc7fd469de6604783cc54c6f110497be"
+      "1280x800/icon.jpg": "2d1f1900f7c7e8e724531ea5b48a07e9386e737038510f5791fe9c59d4b7c8ab",
+      "1920x1200/icon.jpg": "9d964addd5b9991ef7daa254de1a76c8584e1e4be99ffab16f96fe6a3f56b004",
+      "2560x1600/icon.jpg": "611c97ba107a29f1e32afd0056d8d9d71002b765812db01488a03c28f7cd045b"
     }
   },
   "remaining_gates": [
