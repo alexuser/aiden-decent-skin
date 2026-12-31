@@ -318,6 +318,14 @@ test scale-5 {NaN, infinite and malformed sensor fields remain unavailable} -set
     list [dict get $p weight] [dict get $p temperature] [dict get $p elapsed]
 } -result {{} {} {}}
 
+test stop-immediate-1 {A deliberate cancellation must work before Start is acknowledged} -setup {
+    ::lifecycle_fixture::ready
+} -body {
+    set start [::aiden::lifecycle::request start]
+    set stop [::aiden::lifecycle::request stop]
+    list [dict get $start accepted] [dict get $stop accepted] $::lifecycle_fixture::hardware_calls
+} -result {1 1 {}}
+
 test stop-1 {Repeated Stop taps produce one intent and no queued replay} -setup {
     ::lifecycle_fixture::ready
     ::lifecycle_fixture::active

@@ -177,7 +177,7 @@ proc ::aiden::app::sync_workflow {} {
 
 proc ::aiden::app::machine_detail {snapshot} {
     if {![get $snapshot connected 0]} {
-        if {[get $snapshot can_devices 0]} {return {No machine connected. Open Devices.}}
+        if {[get $snapshot can_devices 0]} {return {No machine connected. Tap here for settings.}}
         return {No machine connected.}
     }
     if {[get $snapshot faulted 0] && [get $snapshot fault] ne {}} {return [get $snapshot fault]}
@@ -198,6 +198,12 @@ proc ::aiden::app::machine_detail {snapshot} {
         GoingToSleep {return {Machine is going to sleep.}}
         Idle {
             if {[get $snapshot native_substate] in {heating {final heating} stabilising}} {
+                set actual [get $snapshot temperature]
+                set target [get $snapshot target_temp]
+                if {[string is double -strict $actual] && [string is double -strict $target] &&
+                    ![regexp -nocase {nan|inf} "$actual $target"] && $actual > 0 && $target > 0} {
+                    return [format {Heating %.0f / %.0f °C} $actual $target]
+                }
                 return {Machine is heating.}
             }
             switch -- [get $snapshot primary_action] {

@@ -19,6 +19,8 @@ namespace eval ::fixture {
     variable scroll_calls {}
     variable widget_text {}
     variable widget_images {}
+    variable widget_views {}
+    variable canvas_positions {}
     variable graph_axes {}
     variable regression_failures {}
     variable regression_cases 0
@@ -92,7 +94,10 @@ proc ::fixture::widget {name args} {
             }
         }
         yview {
-            if {[llength $args] == 1} {return {0 1}}
+            if {[llength $args] == 1} {
+                if {[dict exists $::fixture::widget_views $name]} {return [dict get $::fixture::widget_views $name]}
+                return {0 1}
+            }
             lappend ::fixture::scroll_calls $args
             return {}
         }
@@ -123,7 +128,10 @@ proc .can {args} {
         if {[dict exists $::fixture::canvas_tags $tag]} {return [dict get $::fixture::canvas_tags $tag]}
         return {}
     }
-    if {[lindex $args 0] eq {coords}} {return {0 0}}
+    if {[lindex $args 0] eq {coords}} {
+        if {[llength $args] > 2} {dict set ::fixture::canvas_positions [lindex $args 1] [lrange $args 2 end]}
+        return {0 0}
+    }
     if {[lindex $args 0] eq {itemconfigure}} {set ::fixture::canvas_options([lindex $args 1]) [lrange $args 2 end]}
     return {}
 }
@@ -195,7 +203,7 @@ proc ::dui {section args} {
         }
         add {
             set type [lindex $args 0]
-            if {$type eq {shape}} {set page [lindex $args 2]} else {set page [lindex $args 1]}
+            if {$type in {shape canvas_item}} {set page [lindex $args 2]} else {set page [lindex $args 1]}
             if {$page ni $pages && [llength [::fixture::find $page *]] == 0 &&
                     ![dict exists $::fixture::canvas_tags $page]} {
                 error "Unregistered page $page"
@@ -304,7 +312,8 @@ assert {$::aiden::ui::data(weight) eq {0.0}} {Real sensor zero was lost}
 assert {$::aiden::ui::data(weight) eq {—}} {Missing weight rendered as zero}
 ::aiden::ui::render $snapshot
 ::aiden::ui::set_catalog [list \
-    [dict create id one title {Gentle and sweet} type Pressure description Gentle dose 18 yield 36 temperature 88 available 1 current 1 favorite 0] \
+    [dict create id one title {Gentle and sweet} type Pressure description Gentle dose 18 yield 36 temperature 88 available 1 current 1 favorite 0 \
+        graph [dict create elapsed {0 12} pressure {0 8} flow {0 4}]] \
     [dict create id two title {A full long profile name with distinguishing information preserved} type Advanced description Long yield 45 temperature 91 available 1 current 0 favorite 1] \
     [dict create id scripted title {Scripted profile} available 1 applyable 0 error {Scripted profile requires the native editor}] \
     [dict create id broken title {Unreadable profile} available 0 reason {Native parse failed}]]
@@ -315,6 +324,20 @@ set favorites_tab [lindex [dui item get aiden_profiles aiden_profiles_favorites]
 assert {[dict get $::fixture::options $all_tab -label_fill] eq $::aiden::ui::palette(mint) &&
     [dict get $::fixture::options $favorites_tab -label_fill] eq $::aiden::ui::palette(soft)} {The All tab was not selected on entry}
 set listed $::aiden::ui::widgets(profiles)
+assert {[::fixture::state aiden_profiles aiden_preview_graph_caption] eq {normal}} {A preview graph did not show its caption}
+set thumb [lindex [dui item get aiden_profiles aiden_profile_scroll_thumb] 0]
+::aiden::ui::profile_list_scroll 0.25 0.75
+lassign [dict get $::fixture::canvas_positions $thumb] _ thumb_top _ thumb_bottom
+assert {[::fixture::state aiden_profiles aiden_profile_scroll_thumb] eq {normal} &&
+    $thumb_bottom-$thumb_top == [dui::platform::rescale_y 322.5]} {List did not show a proportional scrollbar thumb}
+dict set ::fixture::widget_views $listed {0.25 0.75}
+set action_count [llength $::fixture::actions]
+::aiden::ui::profile_scroll_move [dui::platform::rescale_y 1000]
+assert {[lindex [lindex $::fixture::scroll_calls end] 1] eq {moveto} &&
+    [llength $::fixture::actions] == $action_count} {Using the scrollbar selected a profile or left the list in place}
+dict unset ::fixture::widget_views $listed
+::aiden::ui::profile_list_scroll 0 1
+assert {[::fixture::state aiden_profiles aiden_profile_scroll_thumb] eq {hidden}} {A list that fits kept the scrollbar}
 assert {[string match {*Advanced · 45 g out*} [dict get $::fixture::widget_text $listed]] &&
     ![string match {*— g*} [dict get $::fixture::widget_text $listed]]} {Profile rows contain a placeholder for a missing dose}
 assert {[llength [dict get $::fixture::widget_images $listed]] == 1} {Favorite row did not show its bookmark}
@@ -326,11 +349,20 @@ assert {$::aiden::ui::data(preview_drag) eq {Drag for more}} {Overflowing descri
 ::aiden::ui::description_scroll 0.2 1.0
 assert {$::aiden::ui::data(preview_drag) eq {}} {Description kept the scroll cue at its end}
 set unfiltered $::aiden::ui::catalog
+set extra [dict create id extra title aardvark available 1]
+set mixed [concat [lreverse $unfiltered] [list $extra]]
+::aiden::ui::set_catalog $mixed
+set row_ids {}
+foreach record $::aiden::ui::filtered {lappend row_ids [dict get $record id]}
+assert {$row_ids eq {one two extra scripted broken} && $::aiden::ui::catalog eq $mixed &&
+    $::aiden::ui::selected_id eq {one}} {Sorting the list changed the catalog order or selected ID}
 set no_favorites {}
 foreach record $unfiltered {lappend no_favorites [dict replace $record favorite 0]}
 ::aiden::ui::set_catalog $no_favorites
 ::aiden::ui::filter_favorites 1
 assert {[dict get $::fixture::widget_text $listed] eq {No favorites yet. Tap the bookmark on a profile.}} {Empty Favorites instructions are incorrect}
+assert {[::fixture::state aiden_profiles aiden_preview_graph_caption] eq {hidden} &&
+    [::fixture::state aiden_profiles aiden_profile_scroll_thumb] eq {hidden}} {An empty list retained a scrollbar or graph caption}
 assert {[dict get $::fixture::options $favorites_tab -fill] eq $::aiden::ui::palette(selected) &&
     [dict get $::fixture::options $all_tab -fill] eq $::aiden::ui::palette(raised)} {The active tab did not follow the empty Favorites filter}
 assert {[::fixture::state aiden_profiles aiden_preview_favorite] eq {hidden}} {An empty selection still showed the bookmark}

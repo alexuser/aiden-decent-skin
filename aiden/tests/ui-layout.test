@@ -256,6 +256,8 @@ test notice-style-1 {Action feedback changes color when its meaning changes and 
 
 test navigation-utilities-1 {Home links and each Utilities tile dispatch their registered destinations} -body {
     ::layout::home
+    set result [dict create graph_samples [dict create elapsed {0 1} pressure {2 3}]]
+    ::aiden::ui::render [dict replace $::aiden::ui::snapshot result $result]
     set ::fixture::actions {}
     foreach tag {aiden_status_hit aiden_history_hit aiden_utilities_hit aiden_workflow_hit aiden_ready_graph_detail} {
         if {![::fixture::tap aiden_home $tag]} {error "Cannot tap $tag"}
@@ -266,7 +268,7 @@ test navigation-utilities-1 {Home links and each Utilities tile dispatch their r
     }
     ::fixture::tap aiden_utilities aiden_utilities_done
     set ::fixture::actions
-} -result {status history utilities workflow graph maintenance calibration devices history workflow advanced extensions sleep original_skin close}
+} -result {status history utilities workflow graph maintenance calibration devices history workflow advanced extensions status original_skin close}
 
 test navigation-workflow-1 {Every workflow can be selected and Apply dispatches the selected ID} -body {
     ::layout::home
@@ -377,12 +379,41 @@ test icon-resolution-1 {Window limits keep a usable Wake and bookmark asset} -bo
     set result
 } -result {1280x800 1280x800 1920x1200 2560x1600 1920x1200}
 
+test home-chart-empty-1 {An empty session shows the profile hint and keeps unverified buffers off Home} -body {
+    ::layout::home
+    set snapshot $::aiden::ui::snapshot
+    set states {}
+    set stale [dict create elapsed {0 1} pressure {9 9}]
+    set recorded [dict create profile_title {Prior shot} graph_samples [dict create elapsed {0 1} pressure {2 3}]]
+    foreach state [list [dict replace $snapshot graph $stale] \
+            [dict replace $snapshot result $recorded] \
+            [dict replace $snapshot result [dict create profile_title {No trace}] graph $stale] \
+            [dict replace $snapshot mode steam]] {
+        ::aiden::ui::render $state
+        set controls {}
+        foreach tag {aiden_ready_hint aiden_ready_pressure aiden_ready_flow aiden_ready_graph_detail aiden_result_pressure} {
+            lappend controls [::fixture::state aiden_home $tag]
+        }
+        lappend states $controls
+    }
+    set states
+} -result [list {normal hidden hidden hidden hidden} {hidden normal normal normal hidden} \
+    {normal hidden hidden hidden hidden} {hidden hidden hidden hidden hidden}]
+
 test dose-unset-1 {Zero is not a measured dose. Preserve native zero on unrelated edits} -body {
     set draft [dict create dose 0.0 yield 36 temperature 93]
     ::aiden::ui::render [dict create recipe $draft]
     ::aiden::ui::set_recipe $draft
     list $::aiden::ui::data(recipe_line) $::aiden::ui::data(dose) \
         [dict get [::aiden::ui::recipe_model] dose] [::aiden::ui::profile_measurements $draft 1]
-} -result {{Dose not set · 36 g · 93°C} {} 0.0 {{36 g out} 93°C}}
+} -result {{Dose not set · 36 g out · 93°C} {} 0.0 {{36 g out} 93°C}}
+
+test reset-sheet-1 {Cancel and duplicate confirmation cannot reset the recipe} -body {
+    ::layout::home {Fixture}
+    ::aiden::ui::show recipe
+    set ::fixture::actions {}
+    foreach action {ask cancel confirm ask confirm confirm} {::aiden::ui::reset_sheet $action}
+    set ::fixture::actions
+} -result recipe_reset
 
 cleanupTests

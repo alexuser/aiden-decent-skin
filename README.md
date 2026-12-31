@@ -3,6 +3,8 @@
 **0.1.0-alpha.2 is a developer preview. Live machine operation and updater
 survival have not been validated.**
 
+The Aiden interface is in English. Native screens use the app language.
+
 Aiden presents a focused interface for espresso, flush, steam, and hot water.
 It uses de1app machine APIs, safety state, history, and native editors. Aiden is
 an independently selectable skin. Its runtime is contained in `skins/Aiden/`.

@@ -340,7 +340,7 @@ proc ::aiden::lifecycle::request {action {details {}}} {
             return [_reply 1 start]
         }
         stop {
-            if {![_possible_active]} {return [_reply 0 stop {No operation may be active}]}
+            if {![_possible_active]} {return [_reply 0 stop {No active operation detected. If water flows, press Stop on the machine.}]}
             set current [dict get $data current]
             if {[dict get $current stop_requested] && ![_get [dict get $data machine] stop_retry 0]} {return [_reply 0 stop {Stop is already requested}]}
             dict set current stop_requested 1
@@ -777,7 +777,7 @@ proc ::aiden::lifecycle::presentation {} {
         }
         flow-ended {set status {Flow ended}}
         settling {set status {Settling weight}}
-        result {set status {Result finalized}}
+        result {set status {Operation complete}}
         unknown-or-blocked {
             if {![dict get $machine connected]} {
                 set status {Connection lost}
@@ -787,7 +787,7 @@ proc ::aiden::lifecycle::presentation {} {
             } elseif {[_native_kind $machine] eq "blocked"} {
                 set status Sleeping
             } elseif {[_native_kind $machine] eq "specialist"} {
-                set status {Native specialist operation}
+                set status {Machine in use}
             }
         }
     }
