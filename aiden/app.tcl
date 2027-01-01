@@ -408,20 +408,21 @@ proc ::aiden::app::route {target} {
 }
 
 proc ::aiden::app::show_stop_feedback {} {
-    # The native group-head instruction can show our explicit Stop while
-    # polling and transport observation are suspended. Return to the
-    # operating screen to observe the write and fresh Idle read. A UI or
-    # observer failure must never prevent dispatch or cause a second Stop.
+    # Check the live page after dispatch. The native handler can show a
+    # warning while it handles Stop.
     catch {
         if {[::dui page current] in {ghc_espresso ghc_steam ghc_hotwater ghc_flush espresso steam water hotwaterrinse steamrinse}} {
             ::aiden::ui::show aiden_home
-            if {[visible]} {::aiden::core::set_transport_visible 1}
         }
     }
 }
 
 proc ::aiden::app::dispatch_operation {intent args} {
-    if {$intent eq "stop"} {show_stop_feedback}
+    if {$intent eq "stop"} {
+        # The group-head instruction suspends observation. Attach the traces
+        # before Stop can reach the queue, without loading or redrawing a page.
+        catch {::aiden::core::set_transport_visible 1}
+    }
     if {[catch {::aiden::core::command $intent {*}$args} problem options]} {
         set observed [::aiden::core::snapshot]
         # A Stop guard can refuse before dispatch while Start is still pending.
@@ -459,6 +460,7 @@ proc ::aiden::app::action {name args} {
         tick
         return
     }
+    set intent $name
     if {[catch {
         if {$name eq "stop"} {
             set snapshot [stop_snapshot]
@@ -575,8 +577,8 @@ proc ::aiden::app::action {name args} {
             default {error "Unsupported Aiden action: $name"}
         }
     } problem options]} {
-        if {$name eq "stop"} {show_stop_feedback}
         report $problem $options
     }
+    if {$intent eq "stop"} {show_stop_feedback}
     tick
 }

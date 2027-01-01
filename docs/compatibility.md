@@ -32,9 +32,24 @@ Aiden uses the skin callback `skins_page_change_due_to_de1_state_change`
 and delegates to `page_change_due_to_de1_state_change` first. The native
 state, disconnect, and flow completion listeners stay registered to track
 pending operations. The DUI show and hide callbacks control the refresh timer
-and Android execution traces on `userdata_append`, `de1_comm`, and
-`de1_ble_handler`. Those traces observe Stop acknowledgments. They never
-replace a transport procedure. A gap in observation cannot confirm Stop.
+and execution traces on `userdata_append`, `de1_comm`, `de1_ble_handler` and,
+when present, `::usb::_on_readable`. Aiden removes these traces on hide.
+It does not replace native procedures.
+
+A group-head Start followed by Stop can leave the machine in Idle without
+a state change. Aiden queues one StateInfo check behind the Stop request.
+On BLE, it checks the write acknowledgment and the subsequent read on the
+same device. On USB, the serial adapter supplies no write acknowledgment
+or request ID. Aiden observes the reader channel because the native USB
+adapter omits the handle from the shared callback. A matching Idle frame
+must arrive on that channel after the probe. This confirms the observed
+state. It cannot identify which command caused a USB notification.
+
+Cached Idle, a successful local write, or elapsed time alone cannot clear
+Stop. A missing response leaves Stop unconfirmed. Aiden does not poll or
+send another Stop automatically. If a USB probe has no reply, a new tap can
+send Stop again. Aiden cannot attribute a delayed frame to the new request.
+It keeps navigation locked while the outcome remains uncertain.
 
 ## Native interface checklist
 
@@ -47,8 +62,8 @@ detect a change to a command, callback, field, packet, or screen.
 | UI and wrapper, DUI page, canvas, font, item, add and show/hide actions | Mount Aiden controls. Add a return control to an existing `off` page. Provide missing operation pages with Stop. | Missing required UI support can prevent startup. The chooser requires native DUI. |
 | Core, `de1::event::listener` with `on_all_state_change_add`, `on_disconnect_add` and `after_flow_complete_add` | Observe state and completion. Read `de1(state)`, `substate`, `current_context`, device handles, `timers`, frame, pressure, flow and final weights. | Missing evidence cannot establish completion. Unavailable measurements stay unknown. |
 | Loader and core, `::de1::event::apply::after_flow_complete_is_pending` | Check if a previous operation is still finalizing. | A missing command, error or invalid return opens recovery at startup. Look for the API name in `[data_directory]/Aiden/startup-error.txt`. If the interface fails after startup, Aiden treats finalization as pending. |
-| Core, Android execution traces listed above | Read `cmdstack`, `previouscmd`, `wrote`, `suuid`, `cuuid_02` and `cuuid_0E`. Correlate the Idle write and fresh state/substate byte pair with the connection and request. | Keep Stop pending without proof. Never infer success from cached Idle. |
-| Core, `start_espresso`, `start_flush`, `start_steam`, `start_water`, `start_next_step`, `start_idle`, `start_sleep` | Dispatch explicit requests. Check connection, GHC, stress test, scale and mode settings. Idle serves Stop or explicit Wake. | Reject missing commands. Treat a dispatch error as uncertain. A connected user can retry an unconfirmed Stop after two seconds. No timer sends Stop. |
+| Core, transport execution traces listed above | Read `cmdstack`, `previouscmd`, `wrote`, `suuid`, `cuuid_02` and `cuuid_0E`. Correlate the Idle write and fresh state/substate byte pair with the connection and request. | Keep Stop pending without proof. Never infer success from cached Idle. |
+| Core, `start_espresso`, `start_flush`, `start_steam`, `start_water`, `start_next_step`, `start_idle`, `start_sleep` | Dispatch explicit requests. Read the machine policy from `::ghc_required`. Check connection, stress test, scale and mode settings. Idle serves Stop or explicit Wake. | Reject missing commands. Treat a dispatch error as uncertain. A connected user can retry an unconfirmed Stop after two seconds. No timer sends Stop. |
 | Core, `device::scale::tare`, `ble_connect_to_scale` | Read scale handle, weight, update time and configuration. Request tare or connection. | Report missing commands or telemetry. Apply native scale requirements. |
 | Recipe, `profile_vars`, `profile::read_legacy`, `profile::filename_from_title`, `select_profile`, `profile::sync_from_legacy` | Read and apply native profile fields, title, filename, dose and temperature. Write copies in the native profiles directory. | Reject unavailable operations. A failed read does not authorize an edit. |
 | Recipe and modes, `update_onscreen_variables`, `save_settings`, `settings_filename`, `send_de1_settings_soon`, `de1_send_steam_hotwater_settings` | Update profile or mode settings and request native save and transmission. Field definitions live in `aiden/modes.tcl`. | Report failures. A local save does not prove delivery. |
@@ -56,7 +71,7 @@ detect a change to a command, callback, field, packet, or screen.
 
 The inventory below includes literal Tcl references and names formed from
 known selectors. The runtime `::profile_vars` list supplies additional profile
-keys. The transport traces also require Android and compatible `de1_comms`
+keys. The transport traces require compatible `de1_comms`
 and `de1_bluetooth` packages (requested version `1.1`). This inventory is a
 source review aid. Test each interface on the installed build.
 
@@ -77,7 +92,6 @@ the source. If a change is intentional, run
 - `::settings(final_desired_shot_weight_advanced)`
 - `::settings(flush_flow)`
 - `::settings(flush_seconds)`
-- `::settings(ghc_is_installed)`
 - `::settings(grinder_dose_weight)`
 - `::settings(grinder_setting)`
 - `::settings(history_saved)`
@@ -108,6 +122,7 @@ the source. If a change is intentional, run
 
 - `::de1(app_autostop_triggered)`
 - `::de1(cmdstack)`
+- `::de1(connectivity)`
 - `::de1(current_context)`
 - `::de1(current_frame_number)`
 - `::de1(cuuid_02)`
@@ -175,6 +190,7 @@ the source. If a change is intentional, run
 - `::fill_extensions_listbox`
 - `::fill_skin_listbox`
 - `::font`
+- `::ghc_required`
 - `::hide_android_keyboard`
 - `::homedir`
 - `::idle_next_step`
@@ -202,8 +218,9 @@ the source. If a change is intentional, run
 - `::start_steam`
 - `::start_water`
 - `::timers`
-- `::undroid`
 - `::update_onscreen_variables`
+- `::usb::_on_readable`
+- `::usb::buffers`
 - `::userdata_append`
 - `::vector`
 - `::winfo`
@@ -216,6 +233,7 @@ Native destinations include `off`, `saver`, `settings_1`, `settings_3`,
 `settings_4`, `extensions`, `descale_prepare`, `history_viewer` and
 `tabletstyles`. Aiden adds Stop to the group-head instruction pages
 `ghc_espresso`, `ghc_steam`, `ghc_flush` and `ghc_hotwater`. An explicit
-Stop there attempts to restore the visible observers before dispatch.
+Stop there enables observation before dispatch. Aiden sends the request
+before loading Home. A native warning takes priority over Home.
 A screen failure must not suppress the request. Native code retains control
 of warnings, history writes, calibration and machine state changes.

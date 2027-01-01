@@ -318,6 +318,50 @@ test pending-stop-repeat-1 {Repeated Stop taps do not replay a pending physical 
     list $::fixture::calls [dict get $::fixture::rendered phase] \
         [dict get $::fixture::rendered primary_enabled]
 } -result {{{command start espresso} {command stop}} stop-requested 0}
+test pending-stop-instruction-dispatch-1 {An instruction Stop arms observers and dispatches before returning home} -setup {
+    rename ::aiden::core::set_transport_visible ::fixture::saved_set_transport_visible
+    rename ::aiden::core::command ::fixture::saved_command
+    rename ::aiden::ui::show ::fixture::saved_show
+    proc ::aiden::core::set_transport_visible {visible} {
+        lappend ::fixture::calls [list observe $visible $::fixture::screen]
+    }
+    proc ::aiden::core::command {action args} {
+        if {$action ne "stop"} {return [::fixture::saved_command $action {*}$args]}
+        lappend ::fixture::calls [list command $action $::fixture::screen]
+        dict set ::fixture::state pending stop
+        if {$::fixture::native_destination ne {}} {
+            set ::fixture::screen $::fixture::native_destination
+            dict set ::fixture::state current_page $::fixture::screen
+        }
+    }
+    proc ::aiden::ui::show {page} {
+        lappend ::fixture::calls [list show $page]
+        ::fixture::saved_show $page
+    }
+} -body {
+    set results {}
+    foreach destination {{} tankempty} {
+        reset_fixture
+        ::aiden::app::action primary
+        set ::fixture::calls {}
+        set ::fixture::screen ghc_espresso
+        dict set ::fixture::state current_page ghc_espresso
+        dict set ::fixture::state pending start
+        set ::fixture::native_destination $destination
+        ::aiden::app::action stop
+        lappend results [list $::fixture::screen $::fixture::calls]
+    }
+    set results
+} -cleanup {
+    rename ::aiden::ui::show {}
+    rename ::fixture::saved_show ::aiden::ui::show
+    rename ::aiden::core::command {}
+    rename ::fixture::saved_command ::aiden::core::command
+    rename ::aiden::core::set_transport_visible {}
+    rename ::fixture::saved_set_transport_visible ::aiden::core::set_transport_visible
+} -result [list \
+    {aiden_home {{observe 1 ghc_espresso} {command stop ghc_espresso} {show aiden_home}}} \
+    {tankempty {{observe 1 ghc_espresso} {command stop ghc_espresso} {observe 0 tankempty}}}]
 test pending-start-stop-refusal-1 {A pre-dispatch Stop refusal does not latch Stop or clear the pending Start} -setup {
     reset_fixture
     rename ::aiden::core::command ::fixture::saved_command

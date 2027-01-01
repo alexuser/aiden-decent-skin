@@ -31,6 +31,38 @@ results and history. Each next operation still needs an explicit Start. Test
 removal and rollback. Test real app updates and user data preservation. Do not
 merge the upstream inclusion PR until those gates pass.
 
+## Offline checks for de1app #386
+
+A host test used the native queue, USB reader, serial adapter and
+`ghc_required` from de1app `6b42fe8`. A pipe supplied a simulated Idle
+frame. The request stayed pending after the local write and cleared after
+the frame. A separate run used simulated Apple BLE callbacks. Neither
+run established how a particular firmware version responds to a repeated
+StateInfo subscription.
+
+An isolated host run of `start_app_update` used a local manifest and one
+replacement image. It preserved the skin files and sample settings,
+profile, History and Aiden state. The updater changed its in-memory screen
+dimensions from 1920×1200 to 1280×800. Check the layout and chooser after
+restart on the Samsung. This run did not test an installed app update.
+
+## Pending checks for de1app #386
+
+Record the app and skin commits, machine model, connection type, and native
+group-head setting for each run. Use an attended machine. Keep physical Stop
+available. End the test if the machine does not respond as expected.
+
+| Check | Evidence to record |
+| --- | --- |
+| Group-head instructions | On a machine that requires the group head, tap Start and then Stop without pressing the group head. Check for a single Stop request before the screen changes. Verify that the app confirms Idle and unlocks navigation without a second tap. Repeat on each available BLE and USB platform. |
+| Heating | Check Stop during heating. Record the machine response and the return to Idle. |
+| Flow | Check Stop during a supervised pour. Verify that flow ends and the app shows the machine state. Keep the connection intact. |
+| Normal extraction | Use a prepared shot. Check the target stop, final weight, result screen and saved History entry. |
+| App update | Use a separate installation with sample data. Record both versions. Apply the native update. Check the selected skin, profile, bookmarks, History and return to the native chooser. |
+
+A simulated transport run cannot verify firmware responses or physical Stop.
+Do not induce a disconnect during flow.
+
 Release artifacts use an explicit file set. They include asset licenses and
 exclude settings, profiles, history, device identifiers, private screenshots,
 backups, and runtime logs.
