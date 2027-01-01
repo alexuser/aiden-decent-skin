@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "generated_utc": "2026-10-03T04:56:54.620003+00:00",
-  "release": "0.1.0-alpha.1",
-  "status": "developer preview; no live-operation or updater-survival validation",
+  "generated_utc": "2026-12-31T19:13:18.524487+00:00",
+  "release": "0.1.0-alpha.2 candidate",
+  "status": "developer preview; isolated tablet startup and hide/resume checked; no live-operation or updater-survival validation",
   "project_license": {
     "spdx": "GPL-3.0-only",
     "authorization": "Release owner authorized GPLv3 for new project code and project-owned icons on 2026-10-03",
@@ -125,21 +125,20 @@
       "id": "de1app",
       "bundled": false,
       "relationship": "Installed native application dependency",
-      "target_version": "1.46.1.1",
       "upstream": "https://github.com/decentespresso/de1app",
       "license_evidence": "Official root LICENSE contains GNU GPL version 3; do not infer an or-later grant from the license template",
       "source_license_url": "https://github.com/decentespresso/de1app/blob/main/LICENSE",
-      "policy": "No APK, native source snapshot, configured launcher, firmware or settings included"
+      "policy": "No APK, native source snapshot, configured launcher, firmware or settings included; no runtime version or file-hash lock",
+      "observed_validation_build": "nightly 1.46.1.329 on SM-X218U with simulated BLE and USB disabled"
     },
     {
       "id": "dsx2",
       "bundled": false,
-      "relationship": "Installed skin dependency",
-      "target_version": "3.30",
+      "relationship": "Historical alpha.1 external dependency; not required by alpha.2",
       "upstream": "https://github.com/decentespresso/DSx2",
       "original_upstream": "https://github.com/Damian-AU/DSx2",
       "license_evidence": "No explicit root license located in inspected upstream/fork; not assigning de1app license to the separate submodule",
-      "policy": "External installed prerequisite only; no DSx2 source, skin assets, private startup/end hook or package redistribution"
+      "policy": "No DSx2 code, skin assets, hooks, saved setups or package redistribution; alpha.2 does not source DSx2"
     },
     {
       "id": "native-frameworks-and-plugins",
@@ -202,7 +201,7 @@
       "installed profile definitions and catalogs",
       "personal shot history",
       "serial/MAC identifiers and credentials",
-      "device captures/screenshots",
+      "private device captures and raw screenshots",
       "private audit/source snapshots",
       "configured launchers",
       "existing installation archives/manifests",
@@ -210,9 +209,15 @@
       "browser caches and virtual environments"
     ]
   },
+  "chooser": {
+    "source": "2026-12-31 Samsung SM-X218U, isolated nightly 1.46.1.329, Aiden 8245723 Profiles with bundled examples only. Approved chooser thumbnails only. No raw capture.",
+    "files": {
+      "1280x800/icon.jpg": "2d1f1900f7c7e8e724531ea5b48a07e9386e737038510f5791fe9c59d4b7c8ab",
+      "1920x1200/icon.jpg": "9d964addd5b9991ef7daa254de1a76c8584e1e4be99ffab16f96fe6a3f56b004",
+      "2560x1600/icon.jpg": "611c97ba107a29f1e32afd0056d8d9d71002b765812db01488a03c28f7cd045b"
+    }
+  },
   "remaining_gates": [
-    "final wrapper and clean-checkout tests",
-    "final source/archive exact-file and SHA256 verification",
     "attended live flow/Stop/scale/GHC/handoff/history validation",
     "recipient-data-preserving installation/removal tests",
     "updater-survival tests",

@@ -10,7 +10,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 cases = sorted(ROOT.glob("aiden/tests/*.test")) + sorted(ROOT.glob("tests/*.test"))
 cases += [ROOT / "aiden/ui-fixture.tcl"]
-failed = False
+inventory = subprocess.run(
+    [sys.executable, str(ROOT / "tools/native-interfaces.py"), "--check"], cwd=ROOT
+)
+failed = inventory.returncode != 0
 with tempfile.TemporaryDirectory(prefix="aiden-tests-") as temp:
     for case in cases:
         result = subprocess.run([os.environ.get("TCLSH", "tclsh"), str(case)],

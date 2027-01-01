@@ -1,28 +1,31 @@
 # Removal and rollback
 
-These are the intended removal steps for a complete Aiden wrapper package.
-They must be validated for the supported runtime before a stable release.
+These steps apply to a complete Aiden 0.1.0-alpha.2 package. Validate removal
+on the installed runtime before a stable release.
 
-When the machine is Idle and no operation is pending, select the previous
-native skin through Styles and follow the native Save/exit/restart sequence.
-Verify that the native skin loads before closing the application to remove
-the released `skins/Aiden/` files.
+When the machine is Idle and no operation is pending, open **Utilities → Skin
+chooser** in Aiden. This opens the `off` page. On the fallback page supplied by
+Aiden, select **Choose a skin**. If the installed app supplies the `off` page,
+follow the skin selection steps for that app build. The tablet test did not
+verify the full route from the installed `off` page to the selector.
 
-Remove only Aiden package files listed by the installed release manifest.
-Recipient-created Aiden state should be handled as local user data: preserve it
-privately if the recipient wants to retain favorites/workflows/adjustments.
-Do not delete DSx2, default includes, native profiles, shot history, plugins or
-settings. Never restore a developer's settings snapshot.
+In the selector, choose the previous skin and follow the native Save/exit/restart
+sequence. Verify that the previous skin loads before removing Aiden code.
 
-The selectable wrapper is designed to avoid global launcher and DSx2 patches.
-If migrating from a private patched deployment, use that deployment's own
-verified rollback record; this public package has no authority to overwrite
-those files. Preserve any settings changed after installation.
+Remove only `skins/Aiden/` files listed by the installed release manifest.
+Aiden user state is under `[data_directory]/Aiden`. Preserve it privately if
+the recipient wants to retain workflows or recipe adjustments. Native profiles
+remain under `[data_directory]/profiles`. Do not delete native profiles, shot
+history, plugins, settings, default includes, or another skin. Do not restore a
+developer settings snapshot.
 
-If the wrapper cannot load because dependencies changed, recover the previously
-working native skin using the application's supported recovery path. A backup
-can help recover damaged files, but should not replace later settings/history
-without reconciliation. Keep recovery records private.
+The package does not patch the native launcher or DSx2. A private patched
+alpha.1 deployment needs its own verified rollback record. Preserve settings
+changed since its installation.
 
-Updater survival is unvalidated. Do not assume that an application update will
-retain Aiden, keep dependencies compatible, or preserve the selected wrapper.
+If Aiden cannot load, use **Choose another skin** on its recovery screen to
+open the native selector. A backup can help recover damaged files. Reconcile
+later settings and history before restoring one. Keep recovery records private.
+
+Updater survival is unvalidated. Check that an app update retains the selected
+skin, native API behavior, Aiden code, and user data before returning to use.

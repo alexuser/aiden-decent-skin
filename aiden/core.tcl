@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Aiden's boundary to the inspected de1app1.46.1.1 / DSx2 Damian runtime.
+# Aiden's boundary to the native de1app runtime.
 # Source and snapshot are read-only. Only command dispatches physical requests.
 # Bootstrap must explicitly install observers after the native app has loaded.
 # No native callback, history writer, safety policy, or timer is replaced here.
@@ -19,6 +19,7 @@ namespace eval ::aiden::core {
     variable transport_read_context {}
     variable transport_calls {}
     variable ble_calls {}
+    variable usb_calls {}
     variable connection_epoch 0
     variable verification_counts {}
 }
@@ -203,16 +204,11 @@ proc ::aiden::core::_finalizing {} {
 }
 
 proc ::aiden::core::_ghc_policy {} {
-    # Exact installed ghc_required logic; never bypass native GHC restrictions.
-    set android [_read ::android]
-    set undroid [_read ::undroid]
-    if {![string is boolean -strict $android] || ![string is boolean -strict $undroid]} {
+    if {![_has ::ghc_required] || [catch {::ghc_required} required] ||
+        ![string is boolean -strict $required]} {
         return [dict create verified 0 required 0]
     }
-    if {![_boolean $android] || [_boolean $undroid]} {return [dict create verified 1 required 0]}
-    set installed [_read ::settings(ghc_is_installed)]
-    if {![string is integer -strict $installed]} {return [dict create verified 0 required 0]}
-    return [dict create verified 1 required [expr {$installed ni {0 1 2 4}}]]
+    return [dict create verified 1 required [_boolean $required]]
 }
 
 proc ::aiden::core::_start_policy {native substate connected scale} {
@@ -270,7 +266,6 @@ proc ::aiden::core::snapshot {} {
     variable event_sequence
     variable last_state_event
     variable request_reconciliation
-    variable hook_flags
     set native [_native_state]
     set substate [_native_substate]
     set mode [_mode $native]
@@ -379,9 +374,11 @@ proc ::aiden::core::snapshot {} {
         final_result {} result_id {} history_id {} result_saved 0 save_error {} \
         final_weight {} final_elapsed {} final_weight_quality unavailable \
         current_state_verified 0 idle_verified 0 operation_reconciled 0]
-    dict set s stop_reconciliation_verified [expr {[_transport_hooks_available] &&
-        [dict exists $hook_flags ::userdata_append] && [dict exists $hook_flags ::de1_comm] &&
-        [dict exists $hook_flags ::de1_ble_handler]}]
+    dict set s stop_reconciliation_verified [_stop_hooks_active]
+    # Eligibility only. Never send a command from a poll or a timer.
+    dict set s stop_retry [expr {$connected && $native ni {Sleep GoingToSleep} &&
+        [dict get $s pending] eq "stop" && [dict exists $pending_request retry_at] &&
+        [clock clicks -milliseconds] >= [dict get $pending_request retry_at]}]
     dict set s stop_verification [_stop_verification]
     dict set s request_reconciliation $request_reconciliation
     if {$connected && $last_state_event ne {} && \
@@ -391,12 +388,18 @@ proc ::aiden::core::snapshot {} {
         dict set s idle_verified [expr {$native eq "Idle"}]
         dict set s operation_reconciled [expr {$native eq "Idle" && $pending_request eq {}}]
     }
-    if {$connected && $native eq "Idle" && $pending_request eq {} && $request_reconciliation ne {}} {
-        dict set s current_state_verified 1
-        dict set s idle_verified 1
-        dict set s operation_reconciled 1
-        dict set s request_action stop
-        dict set s request_outcome reconciled
+    if {$connected && $pending_request eq {} && $request_reconciliation ne {}} {
+        if {[dict get $request_reconciliation action] eq "start"} {
+            dict set s request_action start
+            dict set s request_outcome not-started
+            dict set s request_reason {Machine entered Sleep before Start was observed}
+        } elseif {$native eq "Idle"} {
+            dict set s current_state_verified 1
+            dict set s idle_verified 1
+            dict set s operation_reconciled 1
+            dict set s request_action stop
+            dict set s request_outcome reconciled
+        }
     }
     if {$completed_result ne {} && $id ne {} && [dict get $completed_result operation_id] eq $id} {
         dict set s final_result $completed_result
@@ -428,15 +431,48 @@ proc ::aiden::core::_begin_operation {native event} {
     set completed_result {}
 }
 
+proc ::aiden::core::_requested_state_write {command} {
+    return [expr {[namespace tail [lindex $command 0]] eq "de1_comm" &&
+        [lrange $command 1 2] eq {write RequestedState}}]
+}
+
+proc ::aiden::core::_state_write_queue_clear {} {
+    if {![info exists ::de1(cmdstack)] || ![string is boolean -strict [_read ::de1(wrote)]]} {return 0}
+    if {$::de1(wrote) && (![info exists ::de1(previouscmd)] ||
+        [_requested_state_write $::de1(previouscmd)])} {return 0}
+    foreach entry $::de1(cmdstack) {
+        if {[_requested_state_write [lindex $entry 1]]} {return 0}
+    }
+    return 1
+}
+
+proc ::aiden::core::_start_ends_at_sleep {event previous_event} {
+    variable pending_request
+    variable request_context
+    variable connection_epoch
+    set time [_number [dict get $event event_time]]
+    set substate [dict get $event this_substate]
+    return [expr {$request_context eq {} && $time ne {} &&
+        [dict exists $pending_request request_time] && $time > [dict get $pending_request request_time] &&
+        ($previous_event eq {} || $time >= [dict get $previous_event event_time]) &&
+        [dict get $pending_request connection_epoch] == $connection_epoch &&
+        [dict get [_connection device_handle] connected] &&
+        [dict get $pending_request device_handle] eq $::de1(device_handle) &&
+        [_native_state] eq "Sleep" && $substate eq [_native_substate] &&
+        $substate ne "unknown" && ![string match Error_* $substate] && [_state_write_queue_clear]}]
+}
+
 proc ::aiden::core::observe_state {event} {
     variable event_sequence
     variable last_state_event
     variable pending_request
     variable observed_operation
+    variable request_reconciliation
     foreach key {this_state this_substate previous_state previous_substate event_time} {
         if {![dict exists $event $key]} {return}
     }
     incr event_sequence
+    set previous_event $last_state_event
     set last_state_event $event
     set this [dict get $event this_state]
     set previous [dict get $event previous_state]
@@ -460,9 +496,18 @@ proc ::aiden::core::observe_state {event} {
         set fresh [expr {![dict exists $pending_request request_time] ||
             [dict get $event event_time] > [dict get $pending_request request_time]}]
         if {($action eq "start" && [_mode $this] eq [dict get $pending_request mode]) || \
-            ($fresh && $action eq "stop" && [_mode $this] eq {} && $this in {Idle Sleep}) || \
+            ($fresh && $action eq "stop" && $this ne $previous && $this in {Idle Sleep}) || \
             ($fresh && $action eq "sleep" && $this eq "Sleep") || \
-            ($fresh && $action eq "wake" && $this eq "Idle")} {set pending_request {}}
+            ($fresh && $action eq "wake" && $this eq "Idle")} {
+            set pending_request {}
+        } elseif {$action eq "start" && $this eq "Sleep" && $previous in {Idle GoingToSleep} &&
+            [_start_ends_at_sleep $event $previous_event]} {
+            # A connected Sleep transition can end an unobserved Start only
+            # after the native queue has no state write left to deliver.
+            set request_reconciliation [dict create id [dict get $pending_request id] action start \
+                new_operation 1 source native_sleep_event event_time [dict get $event event_time]]
+            set pending_request {}
+        }
     }
 }
 
@@ -542,7 +587,7 @@ proc ::aiden::core::observe_complete {event} {
     incr event_sequence
 }
 
-proc ::aiden::core::install_event_hooks {} {
+proc ::aiden::core::install_event_hooks {{transport 1}} {
     variable hook_flags
     set bindings [dict create \
         ::de1::event::listener::on_all_state_change_add ::aiden::core::observe_state \
@@ -556,33 +601,63 @@ proc ::aiden::core::install_event_hooks {} {
             dict set hook_flags $registrar 1
         }
     }
-    # Native StateInfo reads with an unchanged value do not emit a state-change
-    # event. Add read-only execution observers to the exact inspected transport
-    # entry points; preserve their names, bodies, callbacks, and return values.
-    if {[_transport_hooks_available]} {
-        foreach {api operations callback} {
-            ::userdata_append enter ::aiden::core::_queue_trace
-            ::de1_comm {enter leave} ::aiden::core::_comm_trace
-            ::de1_ble_handler {enter leave} ::aiden::core::_ble_trace
-        } {
-            if {![dict exists $hook_flags $api]} {
-                if {[lsearch -exact [trace info execution $api] [list $operations $callback]] < 0} {
-                    trace add execution $api $operations $callback
-                }
-                dict set hook_flags $api 1
-            }
-        }
-    }
+    if {$transport} {set_transport_visible 1}
     return $hook_flags
 }
 
+# Keep native lifecycle listeners for completion and disconnect. Transport
+# traces belong only to visible operating pages.
+proc ::aiden::core::set_transport_visible {visible} {
+    variable hook_flags
+    variable transport_read
+    if {$visible && ![_transport_hooks_available]} {return}
+    foreach {api operations callback} {
+        ::userdata_append enter ::aiden::core::_queue_trace
+        ::de1_comm {enter leave} ::aiden::core::_comm_trace
+        ::de1_ble_handler {enter leave} ::aiden::core::_ble_trace
+        ::usb::_on_readable {enter leave} ::aiden::core::_usb_reader_trace
+    } {
+        if {$visible} {
+            if {[_has $api] && ![dict exists $hook_flags $api]} {
+                trace add execution $api $operations $callback
+                dict set hook_flags $api 1
+            }
+        } elseif {[dict exists $hook_flags $api]} {
+            if {[_has $api]} {trace remove execution $api $operations $callback}
+            dict unset hook_flags $api
+        }
+    }
+    if {!$visible} {
+        # An unobserved interval cannot prove that Stop reached Idle.
+        # Keep a channel guard for an unanswered serial probe. Its eventual
+        # reply cannot serve as evidence for a later Stop.
+        if {$transport_read ne {} && [dict get $transport_read transport] eq "usb"} {
+            dict set transport_read id {}
+        } else {
+            set transport_read {}
+        }
+        foreach field {transport_write transport_read_context transport_calls ble_calls usb_calls} {
+            set ::aiden::core::$field {}
+        }
+    }
+}
+
 proc ::aiden::core::_transport_hooks_available {} {
-    if {![string is true -strict [_read ::android]] ||
-        [package provide de1_comms] ne "1.1" || [package provide de1_bluetooth] ne "1.1"} {return 0}
+    if {[package provide de1_comms] eq {} || [package provide de1_bluetooth] eq {} ||
+        ![package vsatisfies [package provide de1_comms] 1.1] ||
+        ![package vsatisfies [package provide de1_bluetooth] 1.1]} {return 0}
     foreach api {::userdata_append ::de1_comm ::de1_ble_handler} {
         if {![_has $api]} {return 0}
     }
     return 1
+}
+
+proc ::aiden::core::_stop_hooks_active {} {
+    variable hook_flags
+    return [expr {[_transport_hooks_available] &&
+        [dict exists $hook_flags ::userdata_append] && [dict exists $hook_flags ::de1_comm] &&
+        [dict exists $hook_flags ::de1_ble_handler] && ([_read ::de1(connectivity) ble] ne "usb" ||
+            [dict exists $hook_flags ::usb::_on_readable])}]
 }
 
 proc ::aiden::core::_idle_payload {payload} {
@@ -688,8 +763,10 @@ proc ::aiden::core::_comm_observed {command args} {
             incr transport_sequence
             set ticket $transport_sequence
             set transport_write [dict create ticket $ticket payload [lindex $command 3] \
-                handle [_read ::de1(device_handle)] accepted 0 acknowledged 0]
-        } elseif {[lrange $command 1 2] eq {read StateInfo} && $transport_read_context eq {}} {
+                handle [_read ::de1(device_handle)] transport [_read ::de1(connectivity) ble] \
+                accepted 0 acknowledged 0]
+        } elseif {[lindex $command 2] eq "StateInfo" && [lindex $command 1] in {read enable disable} &&
+            $transport_read_context eq {}} {
             # A different read cannot be mistaken for the explicit Stop fence.
             set transport_read {}
         }
@@ -707,8 +784,22 @@ proc ::aiden::core::_ble_trace {command args} {
     if {[catch {::aiden::core::_ble_observed $command {*}$args}]} {_verification_count callback_trace_errors}
 }
 
+proc ::aiden::core::_usb_reader_trace {command args} {
+    variable usb_calls
+    variable transport_read
+    if {[lindex $args end] eq "enter"} {
+        # Ignore frames from a reader that was already processing bytes when
+        # the probe ran. The shared BLE callback omits the USB channel.
+        set id [expr {$transport_read eq {} ? "" : [dict get $transport_read id]}]
+        lappend usb_calls [list [lindex $command 1] $id]
+    } else {
+        set usb_calls [lrange $usb_calls 0 end-1]
+    }
+}
+
 proc ::aiden::core::_ble_observed {command args} {
     variable ble_calls
+    variable usb_calls
     variable transport_write
     variable transport_read
     variable verification_counts
@@ -718,36 +809,44 @@ proc ::aiden::core::_ble_observed {command args} {
         set data [lindex $command 2]
         if {[lindex $command 1] eq "characteristic" && ![catch {dict size $data}]} {
             set valid 1
-            foreach key {handle state suuid cuuid access value} {
+            foreach key {state suuid cuuid access value} {
                 if {![dict exists $data $key]} {set valid 0}
             }
             if {$valid && [dict get $data state] eq "connected" &&
-                [dict get $data handle] eq [_read ::de1(device_handle)] &&
                 [_read ::de1(suuid)] ne {} &&
                 [dict get $data suuid] eq [_read ::de1(suuid)] &&
-                [dict get [_connection device_handle] connected]} {
+                [dict get [_connection device_handle] status] eq "connected"} {
+                set handle [_read ::de1(device_handle)]
+                set transport [_read ::de1(connectivity) ble]
                 set access [dict get $data access]
                 set cuuid [dict get $data cuuid]
-                if {$access eq "w" && [_read ::de1(cuuid_02)] ne {} && $cuuid eq [_read ::de1(cuuid_02)]} {
+                set from_ble [expr {$transport eq "ble" && [dict exists $data handle] &&
+                    [dict get $data handle] eq $handle}]
+                if {$from_ble && $access eq "w" && [_read ::de1(cuuid_02)] ne {} &&
+                    $cuuid eq [_read ::de1(cuuid_02)]} {
                     _verification_count requested_state_ack_seen
                     dict set verification_counts ack_value_length [string length [dict get $data value]]
-                    dict set verification_counts ack_payload_matches [expr {$transport_write ne {} &&
+                    set matches [expr {$transport_write ne {} &&
                         [dict get $transport_write payload] eq [dict get $data value]}]
-                    dict set verification_counts ack_serial_matches [_write_is_inflight]
-                }
-                if {$access eq "w" && [_read ::de1(cuuid_02)] ne {} &&
-                    $cuuid eq [_read ::de1(cuuid_02)] && $transport_write ne {} &&
-                    [dict get $transport_write accepted] &&
-                    [dict get $transport_write handle] eq [dict get $data handle] &&
-                    [dict get $transport_write payload] eq [dict get $data value]} {
-                    # Observe before native run_next_userdata_cmd dispatches the
-                    # next queue entry, otherwise the write identity is lost.
-                    dict set transport_write acknowledged 1
-                } elseif {$access eq "r" && [_read ::de1(cuuid_0E)] ne {} &&
-                    $cuuid eq [_read ::de1(cuuid_0E)] && $transport_read ne {}} {
-                    set read [dict merge $transport_read [dict create value [dict get $data value]]]
-                    set transport_read {}
-                    _verification_count read_received
+                    set inflight [_write_is_inflight]
+                    dict set verification_counts ack_payload_matches $matches
+                    dict set verification_counts ack_serial_matches $inflight
+                    if {$matches && $inflight && [dict get $transport_write handle] eq $handle} {
+                        # Observe before the native callback drains the queue.
+                        dict set transport_write acknowledged 1
+                    }
+                } elseif {$transport_read ne {} && [_read ::de1(cuuid_0E)] ne {} &&
+                    $cuuid eq [_read ::de1(cuuid_0E)] &&
+                    [dict get $transport_read handle] eq $handle &&
+                    [dict get $transport_read transport] eq $transport} {
+                    set from_usb [expr {$transport eq "usb" && $access eq "c" &&
+                        ![dict exists $data handle] &&
+                        [lindex $usb_calls end] eq [list $handle [dict get $transport_read id]]}]
+                    if {($from_ble && $access eq "r") || $from_usb} {
+                        set read [dict merge $transport_read [dict create value [dict get $data value]]]
+                        set transport_read {}
+                        _verification_count read_received
+                    }
                 }
             }
         }
@@ -765,22 +864,36 @@ proc ::aiden::core::_read_after_stop {id epoch} {
     variable transport_write
     variable transport_read
     variable transport_read_context
-    set transport_read {}
-    if {$pending_request ne {} && [dict get $pending_request id] eq $id &&
-        [dict get $pending_request action] eq "stop" && $epoch == $connection_epoch &&
-        [dict exists $pending_request stop_enqueued] && [dict get $pending_request stop_enqueued] &&
-        $transport_write ne {} && [dict get $transport_write acknowledged] &&
-        [_idle_payload [dict get $transport_write payload]]} {
-        set transport_read [dict create id $id epoch $epoch write_ticket [dict get $transport_write ticket]]
-        _verification_count fence_armed
+    set handle [_read ::de1(device_handle)]
+    set transport [_read ::de1(connectivity) ble]
+    if {$pending_request eq {} || [dict get $pending_request id] ne $id ||
+        [dict get $pending_request action] ne "stop" || $epoch != $connection_epoch ||
+        [dict get $pending_request device_handle] ne $handle ||
+        [dict get [_connection device_handle] status] ne "connected" || ![_stop_hooks_active] ||
+        ![dict exists $pending_request stop_enqueued] || ![dict get $pending_request stop_enqueued] ||
+        $transport_write eq {} || ![dict get $transport_write accepted] ||
+        [dict get $transport_write ticket] <= [dict get $pending_request write_after] ||
+        [dict get $transport_write handle] ne $handle || [dict get $transport_write transport] ne $transport ||
+        ![_idle_payload [dict get $transport_write payload]]} {return 0}
+    if {$transport eq "usb"} {
+        # Serial has no write ACK or read ID. Do not overlap probes on this
+        # channel or accept a frame assembled from bytes held before the probe.
+        if {($transport_read ne {} && [dict get $transport_read handle] eq $handle) ||
+            [string first "\[" [_read ::usb::buffers($handle)]] >= 0} {return 0}
+    } elseif {$transport ne "ble" || ![dict get $transport_write acknowledged]} {
+        return 0
     }
     # This one read was queued only by an explicit Stop. It follows the native
     # Idle write in the existing serial queue and adds no timer or physical start.
     set transport_read_context $id
     set code [catch {::de1_comm read StateInfo} result options]
     set transport_read_context {}
-    if {$code || $result ne "1"} {set transport_read {}}
     if {$code} {return -options $options $result}
+    if {$result eq "1"} {
+        set transport_read [dict create id $id epoch $epoch handle $handle transport $transport \
+            write_ticket [dict get $transport_write ticket]]
+        _verification_count fence_armed
+    }
     return $result
 }
 
@@ -794,9 +907,11 @@ proc ::aiden::core::_reconcile_idle_read {read} {
     variable event_sequence
     if {$pending_request eq {} || [dict get $pending_request id] ne [dict get $read id] ||
         [dict get $pending_request action] ne "stop" || [dict get $read epoch] != $connection_epoch ||
-        ![dict get [_connection device_handle] connected] || $transport_write eq {} ||
+        [dict get [_connection device_handle] status] ne "connected" ||
+        [dict get $read handle] ne [_read ::de1(device_handle)] ||
+        [dict get $read transport] ne [_read ::de1(connectivity) ble] || $transport_write eq {} ||
         [dict get $transport_write ticket] ne [dict get $read write_ticket] ||
-        ![dict get $transport_write acknowledged] || [_native_state] ne "Idle" || [_finalizing]} {return}
+        [_native_state] ne "Idle" || [_finalizing] || ![_state_write_queue_clear]} {return}
     if {$observed_operation ne {} && [dict get $observed_operation flow_confirmed] &&
         ![dict get $observed_operation flow_ended]} {return}
     set value [dict get $read value]
@@ -804,13 +919,11 @@ proc ::aiden::core::_reconcile_idle_read {read} {
     binary scan $value cc state substate
     if {($state & 255) != [_read ::de1(state)] || ($substate & 255) != [_read ::de1(substate)] ||
         [_native_substate] eq "unknown" || [string match Error_* [_native_substate]]} {return}
-    foreach entry [_read ::de1(cmdstack)] {
-        set cmd [lindex $entry 1]
-        if {[namespace tail [lindex $cmd 0]] eq "de1_comm" && [lrange $cmd 1 2] eq {write RequestedState}} {return}
-    }
     set now [expr {[clock milliseconds] / 1000.0}]
+    set source [expr {[dict get $read transport] eq "usb" ? "native_usb_stop_and_idle_frame" :
+        "native_stop_ack_and_idle_read"}]
     set request_reconciliation [dict create id [dict get $pending_request id] action stop \
-        new_operation [dict get $pending_request new_operation] source native_stop_ack_and_idle_read event_time $now]
+        new_operation [dict get $pending_request new_operation] source $source event_time $now]
     set pending_request {}
     set last_state_event [dict create this_state Idle this_substate [_native_substate] \
         previous_state Idle previous_substate [_native_substate] event_time $now source native_state_read]
@@ -823,6 +936,8 @@ proc ::aiden::core::command {action args} {
     variable request_sequence
     variable request_context
     variable request_reconciliation
+    variable connection_epoch
+    variable transport_sequence
     set s [snapshot]
     set mode {}
     if {$action eq "start"} {
@@ -838,8 +953,12 @@ proc ::aiden::core::command {action args} {
         if {[llength $args]} {error "$action accepts no arguments"}
         switch -- $action {
             stop {
-                if {![dict get $s connected]} {error {Stop delivery cannot be verified while disconnected}}
-                if {[dict get $s native_state] in {Sleep GoingToSleep}} {error {The machine is sleeping; use explicit Wake}}
+                if {![dict get $s connected]} {
+                    return -code error -errorcode {AIDEN COMMAND NOT_DISPATCHED} {Stop delivery cannot be verified while disconnected}
+                }
+                if {[dict get $s native_state] in {Sleep GoingToSleep}} {
+                    return -code error -errorcode {AIDEN COMMAND NOT_DISPATCHED} {The machine is sleeping; use explicit Wake}
+                }
                 set api ::start_idle
             }
             tare {
@@ -872,17 +991,23 @@ proc ::aiden::core::command {action args} {
             default {error "Unsupported Aiden action: $action"}
         }
     }
-    if {![_has $api]} {error "The installed action $api is unavailable"}
+    if {![_has $api]} {
+        return -code error -errorcode {AIDEN COMMAND NOT_DISPATCHED} "The installed action $api is unavailable"
+    }
     set track [expr {$action in {start stop sleep wake}}]
     if {$track} {
         set new_operation [expr {$action eq "start" || ($pending_request ne {} && \
             [dict exists $pending_request new_operation] && [dict get $pending_request new_operation])}]
         incr request_sequence
         set pending_request [dict create id $request_sequence action $action mode $mode api $api status requested \
-            request_time [expr {[clock milliseconds] / 1000.0}] new_operation $new_operation]
+            request_time [expr {[clock milliseconds] / 1000.0}] connection_epoch $connection_epoch \
+            device_handle [_read ::de1(device_handle)] \
+            new_operation $new_operation]
         set request_reconciliation {}
     }
     if {$action eq "stop"} {
+        dict set pending_request write_after $transport_sequence
+        dict set pending_request retry_at [expr {[clock clicks -milliseconds] + 2000}]
         variable observed_operation
         if {$observed_operation ne {} && ![dict get $observed_operation flow_ended]} {
             dict set observed_operation manual_stop_requested 1
@@ -896,16 +1021,14 @@ proc ::aiden::core::command {action args} {
         if {$track} {dict set pending_request status uncertain}
         return -options $options $result
     }
-    variable hook_flags
     if {$action eq "stop" && [dict get $s native_state] eq "Idle" && ![dict get $s flow_confirmed] &&
         $pending_request ne {} && [dict get $pending_request id] == $request_sequence &&
         [dict exists $pending_request stop_enqueued] && [dict get $pending_request stop_enqueued] &&
-        [dict exists $hook_flags ::de1_ble_handler] && [dict exists $hook_flags ::de1_comm]} {
-        variable connection_epoch
+        [_stop_hooks_active]} {
         # A fence read is an observation in the same queue, not a second Stop.
         # Queue failure preserves pending uncertainty instead of acknowledging.
         if {[catch {::userdata_append {Aiden Stop state verification} \
-            [list ::aiden::core::_read_after_stop $request_sequence $connection_epoch] 1}]} {
+            [list ::aiden::core::_read_after_stop $request_sequence $connection_epoch]}]} {
             if {$pending_request ne {}} {dict set pending_request status uncertain}
         } else {
             _verification_count fence_queued
@@ -961,7 +1084,6 @@ proc ::aiden::core::route {target} {
         settings - machine - maintenance - cleaning {set page settings_3}
         scale - app {set page settings_4}
         extensions {set page extensions}
-        workflow {set page workflow_settings}
         descale {set page descale_prepare}
         history {set page history_viewer}
         original - native_home {set page off}

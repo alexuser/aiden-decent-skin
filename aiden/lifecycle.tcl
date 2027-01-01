@@ -340,9 +340,9 @@ proc ::aiden::lifecycle::request {action {details {}}} {
             return [_reply 1 start]
         }
         stop {
-            if {![_possible_active]} {return [_reply 0 stop {No operation may be active}]}
+            if {![_possible_active]} {return [_reply 0 stop {No active operation detected. If water flows, press Stop on the machine.}]}
             set current [dict get $data current]
-            if {[dict get $current stop_requested]} {return [_reply 0 stop {Stop is already requested}]}
+            if {[dict get $current stop_requested] && ![_get [dict get $data machine] stop_retry 0]} {return [_reply 0 stop {Stop is already requested}]}
             dict set current stop_requested 1
             dict set current manual_stop_requested 1
             dict set current auto_cancelled 1
@@ -397,7 +397,15 @@ proc ::aiden::lifecycle::_reconcile_save {snapshot} {
         dict set status confirmed 1
     }
     dict set data persistence_status $status
-    dict set data history_status [dict get $current id] $status
+    set recent [dict create]
+    foreach shot [dict get $data history] {
+        set id [dict get $shot id]
+        if {[dict exists $data history_status $id]} {
+            dict set recent $id [dict get $data history_status $id]
+        }
+    }
+    dict set recent [dict get $current id] $status
+    dict set data history_status $recent
 }
 
 proc ::aiden::lifecycle::_finalize {snapshot} {
@@ -459,7 +467,8 @@ proc ::aiden::lifecycle::_finalize {snapshot} {
     dict set data last_result $result
     if {[dict get $current mode] eq "espresso"} {
         dict set data retained_result $result
-        dict set data history [linsert [dict get $data history] 0 $result]
+        # Retain at most twenty shot graphs in RAM. Native history is untouched.
+        dict set data history [linsert [lrange [dict get $data history] 0 18] 0 $result]
     }
     _reconcile_save $snapshot
 }
@@ -741,6 +750,10 @@ proc ::aiden::lifecycle::presentation {} {
     set phase [_phase]
     set possible [_possible_active]
     set busy [_busy]
+    set stop_warning {}
+    if {$possible && ![dict get $machine connected]} {
+        set stop_warning {Connection lost. Press Stop on the machine now.}
+    }
     set primary wait
     set enabled 0
     switch -- $phase {
@@ -748,7 +761,7 @@ proc ::aiden::lifecycle::presentation {} {
             if {[_start_allowed]} {set primary start; set enabled 1}
         }
         start-requested - active - stop-requested - unknown-or-blocked {
-            if {$possible} {set primary stop; set enabled [expr {![dict get $current stop_requested]}]}
+            if {$possible} {set primary stop; set enabled [expr {![dict get $current stop_requested] || [_get $machine stop_retry 0]}]}
         }
         result {set primary continue; set enabled 1}
     }
@@ -762,10 +775,13 @@ proc ::aiden::lifecycle::presentation {} {
             set status [dict get $mode_names $mode]
             if {![dict get $current flow_confirmed]} {set status {Waiting for flow}}
         }
-        stop-requested {set status {Stop requested}}
+        stop-requested {
+            set status {Stop requested}
+            if {[_get $machine stop_retry 0]} {set status {Stop unconfirmed. Tap Stop to retry.}}
+        }
         flow-ended {set status {Flow ended}}
         settling {set status {Settling weight}}
-        result {set status {Result finalized}}
+        result {set status {Operation complete}}
         unknown-or-blocked {
             if {![dict get $machine connected]} {
                 set status {Connection lost}
@@ -775,7 +791,7 @@ proc ::aiden::lifecycle::presentation {} {
             } elseif {[_native_kind $machine] eq "blocked"} {
                 set status Sleeping
             } elseif {[_native_kind $machine] eq "specialist"} {
-                set status {Native specialist operation}
+                set status {Machine in use}
             }
         }
     }
@@ -828,6 +844,7 @@ proc ::aiden::lifecycle::presentation {} {
     set fresh [expr {$phase in {prepared next-mode-prepared}}]
     return [dict create phase $phase mode $mode primary_action $primary primary_enabled $enabled \
         status $status busy $busy stop_available $possible can_select_mode [expr {!$busy}] \
+        stop_warning $stop_warning \
         can_tare [expr {!$busy && [dict get $machine scale_connected] && $phase in {prepared next-mode-prepared}}] \
         elapsed $elapsed weight $weight weight_quality $weight_quality last_known_weight [dict get $data last_known_weight] \
         temperature $temperature last_known_temperature [dict get $data last_known_temperature] \

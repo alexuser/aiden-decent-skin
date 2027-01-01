@@ -17,6 +17,7 @@ namespace eval ::core_fixture {
     variable finalizing 0
     variable reporting 1
     variable fail_action {}
+    variable ghc_response {}
     variable vectors [dict create espresso_elapsed {0 1 2} espresso_pressure {0 4 NaN}]
     variable pages {aiden_home off settings_1 settings_3 settings_4 extensions descale_prepare history_viewer}
     variable legacy_pages {}
@@ -29,6 +30,7 @@ namespace eval ::core_fixture {
         variable finalizing; set finalizing 0
         variable reporting; set reporting 1
         variable fail_action; set fail_action {}
+        variable ghc_response; set ghc_response installed
         variable vectors; set vectors [dict create espresso_elapsed {0 1 2} espresso_pressure {0 4 NaN}]
         variable pages; set pages {aiden_home off settings_1 settings_3 settings_4 extensions descale_prepare history_viewer}
         variable legacy_pages; set legacy_pages {}
@@ -46,7 +48,7 @@ namespace eval ::core_fixture {
         array set ::de1 {state 2 substate 0 device_handle 11 scale_device_handle 22 \
             current_context aiden_home scale_weight 0 head_temperature 92.7 \
             steam_heater_temperature 145 in_eco_steam_mode 0 final_espresso_weight 0 \
-            current_frame_number 0 app_autostop_triggered False}
+            current_frame_number 0 app_autostop_triggered False cmdstack {} wrote 0}
         array unset ::timers
         array set ::timers {espresso_start 0 espresso_stop 0}
         array set ::de1_num_state {0 Sleep 1 GoingToSleep 2 Idle 4 Espresso 5 Steam 6 HotWater 11 FatalError 15 HotWaterRinse}
@@ -58,7 +60,7 @@ namespace eval ::core_fixture {
         set ::aiden::core::completed_result {}
         set ::aiden::core::last_state_event {}
         set ::aiden::core::event_sequence 0
-        foreach name {request_context request_reconciliation transport_write transport_read transport_read_context transport_calls ble_calls verification_counts} {
+        foreach name {request_context request_reconciliation transport_write transport_read transport_read_context transport_calls ble_calls usb_calls verification_counts} {
             set ::aiden::core::$name {}
         }
         foreach name {request_sequence transport_sequence connection_epoch} {set ::aiden::core::$name 0}
@@ -92,6 +94,14 @@ namespace eval ::core_fixture {
         set ::settings(history_saved_shot_filename) [file join /history [clock format 1000 -format %Y%m%dT%H%M%S].shot]
         ::aiden::core::observe_complete [dict create this_state Idle this_substate ready \
             previous_state Espresso previous_substate pouring event_time 1031.5]
+    }
+}
+
+proc ::ghc_required {} {
+    switch -- $::core_fixture::ghc_response {
+        installed {return [expr {$::settings(ghc_is_installed) ni {0 1 2 4}}]}
+        unavailable {error {Native controller policy unavailable}}
+        default {return $::core_fixture::ghc_response}
     }
 }
 
@@ -344,6 +354,131 @@ test commands-7 {Native group-head start policy is retained and a request is nev
         [expr {[dict get $s start_instruction] ne {}}] [dict get $request requires_group_head] \
         [dict get [::aiden::core::snapshot] flow_confirmed] $::core_fixture::calls
 } -result {1 1 1 1 0 start_espresso}
+
+test commands-8 {The native GHC result controls real Start on iPad, Mac, and USB} -body {
+    set result {}
+    foreach {platform transport required} {ipad ble yes mac ble yes mac usb yes android ble no} {
+        ::core_fixture::setup
+        set ::android [expr {$platform eq "android"}]
+        set ::undroid [expr {$platform eq "mac"}]
+        set ::de1(connectivity) $transport
+        set ::core_fixture::ghc_response $required
+        set ::settings(ghc_is_installed) 0
+        set s [::aiden::core::snapshot]
+        set request [::aiden::core::command start espresso]
+        lappend result [list [dict get $s ghc_policy_verified] [dict get $s start_requires_group_head] \
+            [dict get $request requires_group_head] $::core_fixture::calls]
+    }
+    set result
+} -result {{1 1 1 start_espresso} {1 1 1 start_espresso} {1 1 1 start_espresso} {1 0 0 start_espresso}}
+
+test commands-9 {A missing, failing, or invalid native GHC API cannot clear Start} -body {
+    set result {}
+    foreach response {unavailable invalid missing} {
+        ::core_fixture::setup
+        set ::core_fixture::ghc_response $response
+        if {$response eq "missing"} {rename ::ghc_required ::core_fixture::saved_ghc_required}
+        set s [::aiden::core::snapshot]
+        lappend result [list [dict get $s ghc_policy_verified] [dict get $s can_start_by_mode espresso] \
+            [catch {::aiden::core::command start espresso}] $::core_fixture::calls]
+    }
+    set result
+} -cleanup {
+    rename ::core_fixture::saved_ghc_required ::ghc_required
+} -result {{0 0 1 {}} {0 0 1 {}} {0 0 1 {}}}
+
+test pending-start-sleep-1 {Fresh Sleep ends a pending Start and permits explicit Wake or native routing} -setup {
+    ::core_fixture::setup
+    source [file join [file dirname [info script]] .. lifecycle.tcl]
+    ::aiden::lifecycle::reset
+    ::aiden::lifecycle::ingest [::aiden::core::snapshot]
+} -body {
+    ::aiden::lifecycle::request start
+    ::aiden::core::command start espresso
+    ::core_fixture::native_event GoingToSleep ready Idle ready 1001
+    set going [dict get [::aiden::core::snapshot] pending]
+    ::core_fixture::native_event Sleep ready GoingToSleep ready 1002
+    set asleep [::aiden::core::snapshot]
+    set presentation [::aiden::lifecycle::ingest $asleep]
+    set stop_refused [catch {::aiden::core::command stop}]
+    set destination [dict get [::aiden::core::route original] page]
+    ::aiden::core::command wake
+    list $going [dict get $asleep pending] [dict get $asleep request_outcome] \
+        [dict get $asleep flow_confirmed] [dict get $asleep result_finalized] \
+        [dict get $presentation primary_action] [dict get $presentation busy] \
+        $stop_refused $destination $::core_fixture::calls
+} -result {start {} not-started 0 0 wait 0 1 off {start_espresso {navigation off} start_idle}}
+
+test pending-start-sleep-2 {Unverified Sleep preserves the original request and guards} -body {
+    set observed {}
+    foreach reason {cached stale malformed delayed mismatch disconnected reconnected replaced-handle unknown-queue queued inflight} {
+        ::core_fixture::setup
+        ::aiden::core::command start espresso
+        set request [dict get [::aiden::core::snapshot] pending_request]
+        switch -- $reason {
+            cached {set ::de1(state) 0}
+            stale {::core_fixture::native_event Sleep ready Idle ready 1000}
+            malformed {
+                set ::de1(state) 0
+                ::aiden::core::observe_state [dict create this_state Sleep this_substate ready \
+                    previous_state GoingToSleep previous_substate ready event_time invalid]
+            }
+            delayed {
+                ::core_fixture::native_event Idle heating Idle ready 1002
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            mismatch {
+                ::aiden::core::observe_state [dict create this_state Sleep this_substate ready \
+                    previous_state GoingToSleep previous_substate ready event_time 1001]
+                set ::de1(state) 0
+            }
+            disconnected {
+                set ::de1(device_handle) 0
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            reconnected {
+                ::aiden::core::observe_disconnect
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            replaced-handle {
+                set ::de1(device_handle) 12
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            unknown-queue {
+                unset ::de1(cmdstack)
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            queued {
+                set ::de1(cmdstack) [list [list {start espresso} [list de1_comm write RequestedState \x04] 1]]
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+            inflight {
+                set ::de1(wrote) 1
+                set ::de1(previouscmd) [list de1_comm write RequestedState \x04]
+                ::core_fixture::native_event Sleep ready Idle ready 1001
+            }
+        }
+        lappend observed [list $reason [expr {[dict get [::aiden::core::snapshot] pending_request] eq $request}] \
+            [catch {::aiden::core::command stop}] [catch {::aiden::core::command wake}] \
+            [catch {::aiden::core::route original}] $::core_fixture::calls]
+    }
+    set observed
+} -result {{cached 1 1 1 1 start_espresso} {stale 1 1 1 1 start_espresso} {malformed 1 1 1 1 start_espresso} {delayed 1 1 1 1 start_espresso} {mismatch 1 1 1 1 start_espresso} {disconnected 1 1 1 1 start_espresso} {reconnected 1 1 1 1 start_espresso} {replaced-handle 1 1 1 1 start_espresso} {unknown-queue 1 1 1 1 start_espresso} {queued 1 1 1 1 start_espresso} {inflight 1 1 1 1 start_espresso}}
+
+test pending-start-sleep-3 {Sleep during native Start does not cancel before the native call returns} -setup {
+    ::core_fixture::setup
+    rename ::start_espresso ::core_fixture::saved_start_espresso
+    proc ::start_espresso {} {
+        ::core_fixture::saved_start_espresso
+        ::core_fixture::native_event Sleep ready Idle ready 1001
+    }
+} -body {
+    ::aiden::core::command start espresso
+    list [dict get [::aiden::core::snapshot] pending] $::core_fixture::calls
+} -cleanup {
+    rename ::start_espresso {}
+    rename ::core_fixture::saved_start_espresso ::start_espresso
+} -result {start start_espresso}
 
 test events-1 {Appending observers preserves native history listener and is idempotent} -setup {
     ::core_fixture::setup
@@ -656,15 +791,29 @@ test routing-9 {Optional native history open is direct DUI navigation; it does n
     interp delete $history_probe
 } -result {{page load history_viewer}}
 
+namespace eval ::usb {}
 namespace eval ::transport_fixture {
     variable sent {}
     variable native_calls 0
     variable next_return 1
-    proc setup {} {
+    variable fail_action {}
+    proc setup {{platform android} {transport ble}} {
         ::core_fixture::setup
+        set ::android [expr {$platform eq "android"}]
+        set ::undroid [expr {$platform eq "mac"}]
+        set ::settings(ghc_is_installed) 7
+        set ::de1(connectivity) $transport
+        if {$transport eq "usb"} {
+            set ::de1(device_handle) serial-de1
+            proc ::usb::_on_readable {ch callback} {uplevel #0 $callback}
+            array unset ::usb::buffers
+        } elseif {$platform ne "android"} {
+            set ::de1(device_handle) ble3
+        }
         variable sent; set sent {}
         variable native_calls; set native_calls 0
         variable next_return; set next_return 1
+        variable fail_action; set fail_action {}
         package provide de1_comms 1.1
         package provide de1_bluetooth 1.1
         set ::de1(suuid) service
@@ -684,7 +833,9 @@ namespace eval ::transport_fixture {
         }
         proc ::de1_comm {action command_name {value 0}} {
             lappend ::transport_fixture::sent [list $action $command_name $value]
-            return $::transport_fixture::next_return
+            set ok [expr {$action ne $::transport_fixture::fail_action && $::transport_fixture::next_return}]
+            if {$ok && $::de1(connectivity) eq "usb"} {set ::de1(wrote) 0}
+            return $ok
         }
         proc ::de1_ble_handler {event data} {
             incr ::transport_fixture::native_calls
@@ -717,6 +868,8 @@ namespace eval ::transport_fixture {
         rename ::transport_fixture::saved_start_idle ::start_idle
         package forget de1_comms de1_bluetooth
         array unset ::de1_state
+        array unset ::usb::buffers
+        if {[llength [info commands ::usb::_on_readable]]} {rename ::usb::_on_readable {}}
     }
     proc run_next {} {
         if {$::de1(wrote) || $::de1(cmdstack) eq {}} {return}
@@ -724,7 +877,10 @@ namespace eval ::transport_fixture {
         set rest [lrange $::de1(cmdstack) 1 end]
         set ::de1(wrote) 1
         set result [{*}[lindex $head 1]]
-        if {$result ne "1"} {set ::de1(wrote) 0; return}
+        if {$result ne "1"} {
+            set ::de1(wrote) 0
+            if {[lindex $head 2] eq "1"} {return}
+        }
         set ::de1(cmdstack) $rest
         set ::de1(previouscmd) [lindex $head 1]
     }
@@ -735,11 +891,92 @@ namespace eval ::transport_fixture {
         ::de1_ble_handler characteristic [dict create handle $handle state connected \
             suuid service cuuid $cuuid access $access value $value]
     }
+    proc usb_frame {value {suuid service} {cuuid state_info}} {
+        ::de1_ble_handler characteristic [dict create state connected access c \
+            suuid $suuid cuuid $cuuid value $value]
+    }
+    proc usb_packet {value {handle serial-de1}} {
+        ::usb::_on_readable $handle [list ::transport_fixture::usb_frame $value]
+    }
     proc stop_pending {} {
         ::aiden::core::command start espresso
         ::aiden::core::command stop
     }
 }
+
+source [file join [file dirname [info script]] .. app.tcl]
+namespace eval ::aiden::ui {
+    proc show {page} {
+        if {$::core_fixture::fail_action eq "screen"} {error {screen unavailable}}
+        set ::de1(current_context) [set ::core_fixture::page $page]
+    }
+}
+test instruction-stop-1 {An explicit group-head Stop restores observation and unlocks navigation only after proof} -setup {
+    ::transport_fixture::setup
+    ::aiden::core::command start espresso
+    set ::de1(current_context) [set ::core_fixture::page ghc_espresso]
+    ::aiden::core::set_transport_visible 0
+} -body {
+    ::aiden::app::dispatch_operation stop
+    set blocked [catch {::aiden::core::route original}]
+    ::transport_fixture::packet w \x02
+    ::transport_fixture::packet r \x02\x00
+    set pending [dict get [::aiden::core::snapshot] pending]
+    list $blocked $pending [dict get [::aiden::core::route original] page] $::core_fixture::calls
+} -cleanup {::transport_fixture::cleanup} -result {1 {} off {start_espresso start_idle {navigation off}}}
+
+test explicit-retry-1 {Only a new user request retries an unconfirmed Stop} -setup {
+    ::transport_fixture::setup
+    ::aiden::core::command start espresso
+    ::aiden::core::command stop
+} -body {
+    set early [dict get [::aiden::core::snapshot] stop_retry]
+    dict incr ::aiden::core::pending_request retry_at -3000
+    set ready [dict get [::aiden::core::snapshot] stop_retry]
+    set before $::core_fixture::calls
+    ::aiden::core::command stop
+    list $early $ready $before $::core_fixture::calls [dict get [::aiden::core::snapshot] stop_retry]
+} -cleanup {::transport_fixture::cleanup} -result {0 1 {start_espresso start_idle} {start_espresso start_idle start_idle} 0}
+
+test instruction-stop-2 {A broken screen cannot block Stop or invent confirmation} -setup {
+    ::transport_fixture::setup
+    ::aiden::core::command start espresso
+    set ::de1(current_context) [set ::core_fixture::page ghc_steam]
+    ::aiden::core::set_transport_visible 0
+    set ::core_fixture::fail_action screen
+} -body {
+    ::aiden::app::dispatch_operation stop
+    list [dict get [::aiden::core::snapshot] pending] $::core_fixture::calls
+} -cleanup {::transport_fixture::cleanup} -result {stop {start_espresso start_idle}}
+
+test visible-hooks-1 {Hide removes only our traces. Resume installs one of each.} -setup {
+    ::transport_fixture::setup
+    proc ::unrelated {args} {}
+    trace add execution ::userdata_append enter ::unrelated
+} -body {
+    set counts {}
+    foreach visible {0 0 1 1 0} {
+        ::aiden::core::set_transport_visible $visible
+        foreach api {::userdata_append ::de1_comm ::de1_ble_handler} {
+            lappend counts [llength [trace info execution $api]]
+        }
+    }
+    list $counts [trace info execution ::userdata_append]
+} -cleanup {
+    ::transport_fixture::cleanup
+    rename ::unrelated {}
+} -result {{1 0 0 1 0 0 2 1 1 2 1 1 1 0 0} {{enter ::unrelated}}}
+
+test visible-hooks-2 {A gap in observations cannot acknowledge a pending Stop} -setup {
+    ::transport_fixture::setup
+    ::transport_fixture::stop_pending
+} -body {
+    ::aiden::core::set_transport_visible 0
+    ::transport_fixture::packet w \x02
+    ::aiden::core::set_transport_visible 1
+    ::transport_fixture::packet r \x02\x00
+    dict get [::aiden::core::snapshot] pending
+} -cleanup {::transport_fixture::cleanup} -result stop
 
 test reconciliation-1 {Cached Idle, repeated snapshots, and ACK alone do not reconcile a no-flow Stop} -setup {
     ::transport_fixture::setup
@@ -766,6 +1003,136 @@ test reconciliation-2 {Unchanged Idle read after native Stop ACK safely cancels 
         [dict get $s flow_confirmed] [dict get $s flow_ended] [dict get $s result_finalized] \
         [dict get $s request_reconciliation source] $::core_fixture::calls $::transport_fixture::native_calls
 } -cleanup {::transport_fixture::cleanup} -result {{} 1 1 0 0 0 native_stop_ack_and_idle_read {start_espresso start_idle} 2}
+
+test reconciliation-apple-1 {iPad and Mac BLE verify unchanged Idle through the native write ACK and read} -body {
+    set outcomes {}
+    foreach platform {ipad mac} {
+        ::transport_fixture::setup $platform
+        set started [::aiden::core::command start espresso]
+        ::aiden::core::command stop
+        set pending [dict get [::aiden::core::snapshot] pending]
+        ::transport_fixture::packet w \x02 ble3
+        ::transport_fixture::packet c \x02\x00 ble3
+        set waiting [dict get [::aiden::core::snapshot] pending]
+        ::transport_fixture::packet r \x02\x00 ble3
+        set s [::aiden::core::snapshot]
+        lappend outcomes [list [dict get $started requires_group_head] $pending $waiting \
+            [dict get $s pending] [dict get $s idle_verified] [dict get $s result_finalized] \
+            $::core_fixture::calls]
+        ::transport_fixture::cleanup
+    }
+    set outcomes
+} -result {{1 stop stop {} 1 0 {start_espresso start_idle}} {1 stop stop {} 1 0 {start_espresso start_idle}}}
+
+test reconciliation-usb-1 {A fresh StateInfo packet from the native USB reader confirms Stop without an ACK} -setup {
+    ::transport_fixture::setup mac usb
+    ::core_fixture::native_event Idle ready Idle ready 999.0
+    ::transport_fixture::stop_pending
+} -body {
+    set waiting [::aiden::core::snapshot]
+    ::transport_fixture::usb_frame \x02\x00
+    ::transport_fixture::usb_packet \x02\x00 serial-scale
+    ::transport_fixture::packet r \x02\x00 serial-de1
+    set rejected [dict get [::aiden::core::snapshot] pending]
+    ::transport_fixture::usb_packet \x02\x00
+    set s [::aiden::core::snapshot]
+    list [dict get $waiting pending] [dict get $waiting stop_verification write_acknowledged] \
+        $rejected [dict get $s pending] [dict get $s idle_verified] [dict get $s flow_confirmed] \
+        [dict get $s result_finalized] [dict get $s request_reconciliation source] \
+        $::transport_fixture::sent $::core_fixture::calls
+} -cleanup {::transport_fixture::cleanup} -result \
+    [list stop 0 stop {} 1 0 0 native_usb_stop_and_idle_frame \
+        [list [list write RequestedState \x02] [list read StateInfo 0]] {start_espresso start_idle}]
+
+test reconciliation-usb-2 {A failed USB Stop write or state probe keeps Stop unconfirmed} -body {
+    set outcomes {}
+    foreach failed {write read} {
+        ::transport_fixture::setup mac usb
+        set ::transport_fixture::fail_action $failed
+        ::transport_fixture::stop_pending
+        dict incr ::aiden::core::pending_request retry_at -3000
+        ::transport_fixture::usb_packet \x02\x00
+        set s [::aiden::core::snapshot]
+        lappend outcomes [list [dict get $s pending] [dict get $s operation_reconciled] \
+            [dict get $s stop_retry] [dict get $s stop_verification fence_armed] $::core_fixture::calls]
+        ::transport_fixture::cleanup
+    }
+    set outcomes
+} -result {{stop 0 1 0 {start_espresso start_idle}} {stop 0 1 0 {start_espresso start_idle}}}
+
+test reconciliation-usb-3 {Pre-probe reader calls and buffered fragments cannot supply Stop proof} -body {
+    set outcomes {}
+    foreach origin {active-reader partial-frame} {
+        ::transport_fixture::setup mac usb
+        if {$origin eq "active-reader"} {
+            ::usb::_on_readable serial-de1 {
+                ::transport_fixture::stop_pending
+                ::transport_fixture::usb_frame \x02\x00
+            }
+        } else {
+            set ::usb::buffers(serial-de1) {[N]02}
+            ::transport_fixture::stop_pending
+            unset ::usb::buffers(serial-de1)
+            ::transport_fixture::usb_packet \x02\x00
+        }
+        set s [::aiden::core::snapshot]
+        lappend outcomes [list [dict get $s pending] [dict get $s operation_reconciled] \
+            [dict get $s stop_verification fence_armed]]
+        ::transport_fixture::cleanup
+    }
+    set outcomes
+} -result {{stop 0 1} {stop 0 0}}
+
+test reconciliation-usb-4 {A late serial reply cannot confirm a newer Stop or cause another Stop write} -setup {
+    ::transport_fixture::setup mac usb
+    ::transport_fixture::stop_pending
+} -body {
+    ::aiden::core::command stop
+    ::transport_fixture::usb_packet \x02\x00
+    set late [dict get [::aiden::core::snapshot] pending]
+    ::aiden::core::command stop
+    ::transport_fixture::usb_packet \x02\x00
+    set s [::aiden::core::snapshot]
+    set actions {}
+    foreach entry $::transport_fixture::sent {lappend actions [lindex $entry 0]}
+    list $late [dict get $s pending] [dict get $s operation_reconciled] $::core_fixture::calls $actions
+} -cleanup {::transport_fixture::cleanup} -result \
+    {stop {} 1 {start_espresso start_idle start_idle start_idle} {write read write write read}}
+
+test reconciliation-usb-5 {Disconnect, newer state commands, and invalid StateInfo reject USB proof} -body {
+    set outcomes {}
+    foreach rejection {reconnect newer-write short error-substate} {
+        ::transport_fixture::setup mac usb
+        ::transport_fixture::stop_pending
+        set packet \x02\x00
+        switch -- $rejection {
+            reconnect {::aiden::core::observe_disconnect}
+            newer-write {userdata_append {native new Start} [list de1_comm write RequestedState \x04] 1}
+            short {set packet \x02}
+            error-substate {set packet \x02\xc8}
+        }
+        ::transport_fixture::usb_packet $packet
+        set s [::aiden::core::snapshot]
+        lappend outcomes [list [dict get $s pending] [dict get $s operation_reconciled]]
+        ::transport_fixture::cleanup
+    }
+    set outcomes
+} -result {{stop 0} {stop 0} {stop 0} {stop 0}}
+
+test reconciliation-usb-6 {A visibility gap removes the USB trace and invalidates the old reply} -setup {
+    ::transport_fixture::setup mac usb
+    ::transport_fixture::stop_pending
+} -body {
+    ::aiden::core::set_transport_visible 0
+    set hidden [trace info execution ::usb::_on_readable]
+    ::aiden::core::set_transport_visible 1
+    set resumed [llength [trace info execution ::usb::_on_readable]]
+    ::aiden::core::command stop
+    ::transport_fixture::usb_packet \x02\x00
+    set s [::aiden::core::snapshot]
+    list $hidden $resumed [dict get $s pending] [dict get $s operation_reconciled] \
+        [dict get $s stop_verification fence_armed] $::core_fixture::calls
+} -cleanup {::transport_fixture::cleanup} -result {{} 1 stop 0 1 {start_espresso start_idle start_idle}}
 
 test reconciliation-3 {Native notification, pre-ACK read, and malformed read cannot substitute for the ordered Stop read} -setup {
     ::transport_fixture::setup

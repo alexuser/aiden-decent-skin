@@ -9,13 +9,16 @@ source [file join $root app.tcl]
 namespace eval ::fixture {
     variable calls {}; variable screen aiden_home; variable state {}; variable recipes 0
     variable snapshot_failure 0; variable recipe_failure 0; variable render_failures 0
+    variable native_destination {}
 }
+namespace eval ::aiden::distribution {variable fallback_off 0}
 namespace eval ::aiden::core {
     proc snapshot {} {
         if {$::fixture::snapshot_failure} {error {synthetic snapshot failure}}
         return $::fixture::state
     }
-    proc install_event_hooks {} {lappend ::fixture::calls observers}
+    proc set_transport_visible {visible} {}
+    proc install_event_hooks {transport} {lappend ::fixture::calls observers}
     proc command {args} {lappend ::fixture::calls [linsert $args 0 command]}
     proc route {target} {
         lappend ::fixture::calls [list route $target]
@@ -56,10 +59,19 @@ namespace eval ::aiden::ui {
     proc set_catalog {value} {}
     proc set_recipe {value} {}
 }
-proc homedir {} {return /tmp}
-proc dui {args} {return $::fixture::screen}
-proc page_show {page} {set ::fixture::screen $page}
-proc skins_page_change_due_to_de1_state_change {state} {lappend ::fixture::calls [list native_state $state]}
+proc data_directory {} {return /tmp}
+proc dui {args} {
+    if {[lrange $args 0 1] eq {page load}} {set ::fixture::screen [lindex $args 2]}
+    return $::fixture::screen
+}
+proc page_show {page} {error {Unexpected user-present write through page_show}}
+proc page_change_due_to_de1_state_change {state} {
+    lappend ::fixture::calls [list native_state $state]
+    if {[info exists ::fixture::native_destination] && $::fixture::native_destination ne {}} {
+        set ::fixture::screen $::fixture::native_destination
+        dict set ::fixture::state current_page $::fixture::screen
+    }
+}
 proc reset_fixture {{state idle}} {
     if {$::aiden::app::timer ne {}} {after cancel $::aiden::app::timer}
     if {$::aiden::app::hold_timer ne {}} {after cancel $::aiden::app::hold_timer}
@@ -71,8 +83,12 @@ proc reset_fixture {{state idle}} {
     foreach flag {snapshot_failure recipe_failure render_failures} {set ::fixture::$flag 0}
     set ::fixture::calls {}
     set ::fixture::screen aiden_home
+    set ::fixture::native_destination {}
+    set ::aiden::distribution::fallback_off 0
     set ::aiden::app::native_view 0
     set ::aiden::app::notice {}
+    set ::aiden::app::notice_text {}
+    set ::aiden::app::notice_tone problem
     set native [expr {$state eq "sleep" ? "Sleep" : "Idle"}]
     set ready [expr {$state eq "idle"}]
     set ::fixture::state [dict create state $state native_state $native native_substate ready connected 1 \
@@ -102,8 +118,8 @@ test ghc-operation-started-1 {Actual dispensing returns to the Aiden operating s
     list $::fixture::screen $::fixture::calls
 } -result {aiden_home {{native_state Espresso} cancel}}
 test ghc-native-destination-1 {Restore instructions from off, but preserve native warnings} -body {
-    rename ::aiden::app::native_state_change ::fixture::saved_native_state_change
-    proc ::aiden::app::native_state_change {state} {set ::fixture::screen $::fixture::destination}
+    rename ::page_change_due_to_de1_state_change ::fixture::saved_native_state_change
+    proc ::page_change_due_to_de1_state_change {state} {set ::fixture::screen $::fixture::destination}
     set screens {}
     foreach destination {off machine_warning} {
         reset_fixture
@@ -113,10 +129,69 @@ test ghc-native-destination-1 {Restore instructions from off, but preserve nativ
         ::aiden::app::state_change Idle
         lappend screens $::fixture::screen
     }
-    rename ::aiden::app::native_state_change {}
-    rename ::fixture::saved_native_state_change ::aiden::app::native_state_change
+    rename ::page_change_due_to_de1_state_change {}
+    rename ::fixture::saved_native_state_change ::page_change_due_to_de1_state_change
     set screens
 } -result {ghc_espresso machine_warning}
+test native-idle-return-1 {Return from the saver or a cleared native warning to Aiden Home} -body {
+    set results {}
+    foreach previous {saver tankempty refill no_ac} {
+        reset_fixture
+        set ::aiden::distribution::fallback_off 1
+        set ::fixture::screen $previous
+        set ::fixture::native_destination off
+        dict set ::fixture::state faulted 0
+        dict set ::fixture::state flow_confirmed 0
+        # Match the installed native listener order. Idle confirmation is queued
+        # before the native handler selects its destination, and runs afterward.
+        after idle [list after 0 {dict set ::fixture::state idle_verified 1}]
+        ::aiden::app::state_change Idle
+        set selected $::fixture::screen
+        update
+        lappend results [list $selected $::fixture::screen $::fixture::calls]
+    }
+    set results
+} -result [lrepeat 4 {off aiden_home {{native_state Idle}}}]
+test native-idle-return-2 {Keep native destinations, user choices and unverified states} -body {
+    set results {}
+    foreach condition {warning settings native_off original_view native_settings descale fault unverified
+            context_mismatch different_page disconnected pending flow unsafe_sample late_warning} {
+        reset_fixture
+        set ::aiden::distribution::fallback_off 1
+        set ::fixture::screen saver
+        set ::fixture::native_destination off
+        set ::fixture::state [dict merge $::fixture::state {
+            faulted 0 flow_confirmed 0 flow_ended 0 idle_verified 1
+        }]
+        switch -- $condition {
+            warning {set ::fixture::native_destination tankempty}
+            settings {set ::fixture::native_destination settings_4}
+            native_off {set ::aiden::distribution::fallback_off 0}
+            original_view {set ::aiden::app::native_view 1}
+            native_settings {set ::fixture::screen settings_4}
+            descale {set ::fixture::screen descalewarning}
+            fault {dict set ::fixture::state faulted 1}
+            unverified {dict set ::fixture::state idle_verified 0}
+            context_mismatch {dict set ::fixture::state context_verified 0}
+            different_page {after idle {dict set ::fixture::state current_page settings_4}}
+            disconnected {
+                dict set ::fixture::state connected 0
+                dict set ::fixture::state editable 0
+            }
+            pending {
+                dict set ::fixture::state pending stop
+                dict set ::fixture::state editable 0
+            }
+            flow {dict set ::fixture::state flow_confirmed 1}
+            unsafe_sample {set ::fixture::snapshot_failure 1}
+            late_warning {after idle {set ::fixture::screen no_ac}}
+        }
+        ::aiden::app::state_change Idle
+        update
+        lappend results $::fixture::screen
+    }
+    set results
+} -result {tankempty settings_4 off off off off off off off off off off off off no_ac}
 test navigation-1 {Changing modes only prepares one} -body {
     reset_fixture
     ::aiden::app::action mode steam
@@ -139,6 +214,65 @@ test explicit-start-1 {Explicit Start sends the selected physical mode} -body {
     ::aiden::app::action primary
     set ::fixture::calls
 } -result {{command start water}}
+test status-devices-1 {Offline setup opens native Devices without a machine command} -body {
+    reset_fixture
+    dict set ::fixture::state connected 0
+    dict set ::fixture::state editable 0
+    set available [dict get [::aiden::app::sample] can_devices]
+    dict set ::fixture::state pending stop
+    set locked [dict get [::aiden::app::sample] can_devices]
+    dict set ::fixture::state pending {}
+    ::aiden::app::action devices
+    list $available $locked $::fixture::calls
+} -result {1 0 {{route scale} cancel}}
+test machine-detail-state-1 {Home and Machine explain confirmed readiness without dispatching a command} -body {
+    set descriptions {}
+    foreach state {ready offline heating asleep pending guarded} {
+        reset_fixture
+        switch -- $state {
+            offline {
+                dict set ::fixture::state connected 0
+                dict set ::fixture::state ready 0
+                dict set ::fixture::state editable 0
+            }
+            heating {
+                dict set ::fixture::state ready 0
+                dict set ::fixture::state native_substate {final heating}
+            }
+            asleep {reset_fixture sleep}
+            pending {dict set ::fixture::state pending stop}
+            guarded {
+                dict set ::fixture::state can_start_by_mode espresso 0
+                dict set ::fixture::state start_reasons espresso {Please connect your scale}
+            }
+        }
+        set sample [::aiden::app::sample]
+        lappend descriptions [list [dict get $sample status_detail] [dict get $sample readiness_detail] $::fixture::calls]
+    }
+    set descriptions
+} -result [list \
+    [list {Ready to start.} {Ready to start.} {}] \
+    [list {No machine connected. Tap here for settings.} {No machine connected. Tap here for settings.} {}] \
+    [list {Heating 90 / 93 °C} {Heating 90 / 93 °C} {}] \
+    [list {Machine is asleep. Tap Wake.} {Machine is asleep. Tap Wake.} {}] \
+    [list {Waiting for the machine to confirm Stop.} {Waiting for the machine to confirm Stop.} {}] \
+    [list {Please connect your scale} {Please connect your scale} {}]]
+test heating-detail-1 {Only display measured head temperature with a target} -body {
+    set snapshot {connected 1 native_state Idle native_substate heating temperature 72.1 target_temp 93}
+    list [::aiden::app::machine_detail $snapshot] [::aiden::app::machine_detail [dict remove $snapshot temperature]]
+} -result {{Heating 72 / 93 °C} {Machine is heating.}}
+
+test machine-detail-state-2 {Details keep native text and omit unavailable Wake or Devices directions} -body {
+    reset_fixture sleep
+    dict set ::fixture::state pending start
+    set asleep [dict get [::aiden::app::sample] status_detail]
+    dict set ::fixture::state connected 0
+    set offline [dict get [::aiden::app::sample] status_detail]
+    dict set ::fixture::state readiness_detail {Native readiness detail.}
+    dict set ::fixture::state status_detail {Native status detail.}
+    set native [::aiden::app::sample]
+    list $asleep $offline [dict get $native readiness_detail] [dict get $native status_detail]
+} -result {{Waiting for the machine to confirm Start.} {No machine connected.} {Native readiness detail.} {Native status detail.}}
 test safe-route-1 {Original UI route enables native presentation} -body {
     reset_fixture
     ::aiden::app::action original_skin
@@ -184,6 +318,103 @@ test pending-stop-repeat-1 {Repeated Stop taps do not replay a pending physical 
     list $::fixture::calls [dict get $::fixture::rendered phase] \
         [dict get $::fixture::rendered primary_enabled]
 } -result {{{command start espresso} {command stop}} stop-requested 0}
+test pending-stop-instruction-dispatch-1 {An instruction Stop arms observers and dispatches before returning home} -setup {
+    rename ::aiden::core::set_transport_visible ::fixture::saved_set_transport_visible
+    rename ::aiden::core::command ::fixture::saved_command
+    rename ::aiden::ui::show ::fixture::saved_show
+    proc ::aiden::core::set_transport_visible {visible} {
+        lappend ::fixture::calls [list observe $visible $::fixture::screen]
+    }
+    proc ::aiden::core::command {action args} {
+        if {$action ne "stop"} {return [::fixture::saved_command $action {*}$args]}
+        lappend ::fixture::calls [list command $action $::fixture::screen]
+        dict set ::fixture::state pending stop
+        if {$::fixture::native_destination ne {}} {
+            set ::fixture::screen $::fixture::native_destination
+            dict set ::fixture::state current_page $::fixture::screen
+        }
+    }
+    proc ::aiden::ui::show {page} {
+        lappend ::fixture::calls [list show $page]
+        ::fixture::saved_show $page
+    }
+} -body {
+    set results {}
+    foreach destination {{} tankempty} {
+        reset_fixture
+        ::aiden::app::action primary
+        set ::fixture::calls {}
+        set ::fixture::screen ghc_espresso
+        dict set ::fixture::state current_page ghc_espresso
+        dict set ::fixture::state pending start
+        set ::fixture::native_destination $destination
+        ::aiden::app::action stop
+        lappend results [list $::fixture::screen $::fixture::calls]
+    }
+    set results
+} -cleanup {
+    rename ::aiden::ui::show {}
+    rename ::fixture::saved_show ::aiden::ui::show
+    rename ::aiden::core::command {}
+    rename ::fixture::saved_command ::aiden::core::command
+    rename ::aiden::core::set_transport_visible {}
+    rename ::fixture::saved_set_transport_visible ::aiden::core::set_transport_visible
+} -result [list \
+    {aiden_home {{observe 1 ghc_espresso} {command stop ghc_espresso} {show aiden_home}}} \
+    {tankempty {{observe 1 ghc_espresso} {command stop ghc_espresso} {observe 0 tankempty}}}]
+test pending-start-stop-refusal-1 {A pre-dispatch Stop refusal does not latch Stop or clear the pending Start} -setup {
+    reset_fixture
+    rename ::aiden::core::command ::fixture::saved_command
+    proc ::aiden::core::command {action args} {
+        if {$action eq "stop" && [dict get $::fixture::state native_state] eq "Sleep"} {
+            return -code error -errorcode {AIDEN COMMAND NOT_DISPATCHED} {The machine is sleeping; use explicit Wake}
+        }
+        ::fixture::saved_command $action {*}$args
+    }
+} -body {
+    ::aiden::app::action primary
+    dict set ::fixture::state pending start
+    dict set ::fixture::state state sleep
+    dict set ::fixture::state native_state Sleep
+    ::aiden::app::action stop
+    set refused $::fixture::rendered
+    dict set ::fixture::state state idle
+    dict set ::fixture::state native_state Idle
+    set awake [::aiden::app::sample]
+    ::aiden::app::action stop
+    list [dict get $refused pending] [dict get $refused can_wake] [dict get $refused notice] \
+        [dict get $awake primary_action] [dict get $awake primary_enabled] $::fixture::calls
+} -cleanup {
+    rename ::aiden::core::command {}
+    rename ::fixture::saved_command ::aiden::core::command
+} -result {start 0 {The machine is sleeping; use explicit Wake} stop 1 {{command start espresso} {command stop}}}
+test pending-start-verified-sleep-1 {Verified Sleep restores Wake and Devices without replaying Start or Stop} -body {
+    reset_fixture
+    ::aiden::app::action primary
+    dict set ::fixture::state pending start
+    ::aiden::app::sample
+    dict set ::fixture::state state sleep
+    dict set ::fixture::state native_state Sleep
+    dict set ::fixture::state pending {}
+    dict set ::fixture::state request_action start
+    dict set ::fixture::state request_outcome not-started
+    set asleep [::aiden::app::sample]
+    set before $::fixture::calls
+    ::aiden::app::action primary
+    list [dict get $asleep primary_action] [dict get $asleep can_devices] $before $::fixture::calls
+} -result {wake 1 {{command start espresso}} {{command start espresso} {command wake}}}
+test pending-stop-retry-1 {After the delay only another explicit Stop resends the command} -body {
+    reset_fixture
+    ::aiden::app::action primary
+    dict set ::fixture::state pending start
+    ::aiden::app::action stop
+    dict set ::fixture::state pending stop
+    dict set ::fixture::state stop_retry 1
+    ::aiden::app::tick
+    set before $::fixture::calls
+    ::aiden::app::action primary
+    list $before $::fixture::calls
+} -result {{{command start espresso} {command stop}} {{command start espresso} {command stop} {command stop}}}
 test pending-stop-navigation-1 {Rejected native navigation preserves pending Stop and presentation ownership} -body {
     reset_fixture
     ::aiden::app::action primary
@@ -248,7 +479,7 @@ test standalone-module-failure-1 {Standalone module errors escape bootstrap for 
     puts $fd {error {synthetic module failure}}
     close $fd
     set child [interp create]
-    $child eval {namespace eval ::aiden {variable standalone 1}}
+    $child eval {namespace eval ::aiden::distribution {proc state_root {} {return [pwd]}}}
     set code [catch {$child eval [list source [file join $dir bootstrap.tcl]]} problem]
     interp delete $child
     removeDirectory $dir
@@ -307,6 +538,29 @@ test poll-pending-stop-recovery-1 {Polling failures never replay a pending Start
     list $::fixture::calls [::fixture::poll_count] \
         [dict get $::fixture::rendered phase] [dict get $::fixture::rendered primary_enabled]
 } -result {{{command start espresso} {command stop}} 1 stop-requested 0}
+
+test action-notice-1 {Copy success and failure carry separate tones and preserve technical diagnostics} -setup {
+    reset_fixture
+    proc ::aiden::recipe::save_copy {name args} {
+        if {$name eq "fail"} {dict get {} missing}
+    }
+} -body {
+    ::aiden::app::action recipe_save_copy {New recipe} {}
+    set saved $::fixture::rendered
+    ::aiden::app::action recipe_save_copy fail {}
+    set failed $::fixture::rendered
+    set fd [open [file join $::aiden::root runtime-error.txt] r]
+    set diagnostic [read $fd]
+    close $fd
+    ::aiden::app::action recipe_save_copy_cancel
+    list [dict get $saved note_tone] [dict get $saved note] \
+        [dict get $failed note_tone] [dict get $failed note] \
+        [string match {*key "missing" not known in dictionary*} $diagnostic] \
+        [dict get $::fixture::rendered note]
+} -cleanup {
+    rename ::aiden::recipe::save_copy {}
+} -result [list success {Copy saved. Your working recipe stays selected.} \
+    problem {Aiden could not complete the action.} 1 {}]
 
 test poll-ready-sample-error-1 {A failed sample removes the earlier Ready presentation} -setup {
     reset_fixture
@@ -448,6 +702,14 @@ test primary-noncore-sleep-1 {Fresh Sleep with an optional sample error cannot f
     list $::fixture::calls [::fixture::poll_count]
 } -result {{} 1}
 
+test stop-failed-on-instruction-1 {Stop read failure exposes feedback without claiming delivery} -body {
+    reset_fixture
+    set ::fixture::screen ghc_espresso
+    set ::fixture::snapshot_failure 1
+    ::aiden::app::action stop
+    list $::fixture::screen $::fixture::calls [dict get $::fixture::rendered status]
+} -result {aiden_home {} {Machine state unavailable}}
+
 test primary-fallback-core-error-1 {Earlier active presentation cannot authorize Stop when the fresh core read also fails} -setup {
     reset_fixture
     dict set ::fixture::state state espresso
@@ -477,7 +739,7 @@ proc ::fixture::stale_draft_probe {kind departure} {
         $child eval [list source [file join $::root app.tcl]]
         $child eval {namespace eval ::fixture {variable calls {}; variable screen aiden_home; variable snapshot_failure 0; variable recipe_failure 0; variable render_failures 0}}
         foreach command {::aiden::core::snapshot ::aiden::core::command ::aiden::recipe::working ::aiden::recipe::cancel \
-            ::aiden::ui::show ::aiden::ui::render ::dui ::homedir ::page_show ::aiden::app::native_state_change} {
+            ::aiden::ui::show ::aiden::ui::render ::dui ::data_directory ::page_show ::page_change_due_to_de1_state_change} {
             $child eval [list namespace eval [namespace qualifiers $command] {}]
             $child eval [list proc $command [info args $command] [info body $command]]
         }
@@ -574,5 +836,33 @@ test workflow-poll-takeover-stale-apply-1 {A polled operation discards the workf
 } -result {1 1 0 espresso 0}
 after cancel $::aiden::app::timer
 if {$::aiden::app::hold_timer ne {}} {after cancel $::aiden::app::hold_timer}
+test hidden-1 {Queued stale events cannot rearm timers on a native page} -body {
+    reset_fixture
+    set ::aiden::app::started 1
+    ::aiden::app::tick
+    set ::aiden::app::hold_timer [after 1500 {error stale}]
+    set ::fixture::screen settings_1
+    ::aiden::app::visibility_changed aiden_home settings_1
+    ::aiden::app::tick
+    set hidden [list [::fixture::poll_count] $::aiden::app::hold_timer]
+    set ::fixture::screen aiden_home
+    ::aiden::app::visibility_changed
+    ::aiden::app::visibility_changed
+    list $hidden [::fixture::poll_count]
+} -cleanup {::aiden::app::pause} -result {{0 {}} 1}
+
+test diagnostic-1 {Repeated render errors leave the existing diagnostic alone} -body {
+    set path [file join $::aiden::root runtime-error.txt]
+    ::aiden::app::report {fixture error} {} 0
+    file mtime $path 1000000000
+    ::aiden::app::report {fixture error} {} 0
+    set untouched [expr {[file mtime $path] == 1000000000}]
+    ::aiden::app::report {different error} {} 0
+    set fd [open $path r]
+    set line [gets $fd]
+    close $fd
+    list $untouched $line
+} -result {1 {different error}}
+
 file delete -force $::aiden::root
 cleanupTests

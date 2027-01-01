@@ -4,7 +4,7 @@ The repository contains 15 project-owned SVG icons and 14 Phosphor regular SVGs
 under `assets/icons/`. Their hashes and licenses are recorded in
 `assets/icons/provenance.json`. Inter Regular/SemiBold 3.019 font files are
 unchanged release inputs under `aiden/ui-assets/`; the builder never copies
-fonts from a preview, an installed DSx2 skin or a device.
+fonts from a preview, another skin, or a device.
 
 Use Python and the pinned build tools:
 
@@ -37,3 +37,10 @@ verify hashes, and review the resulting rasters before replacing release assets.
 The local Phosphor inputs lack a recorded upstream revision; their exact hashes
 are preserved and should be matched to a pinned upstream revision for future
 asset updates.
+
+## Skin chooser
+
+The three `icon.jpg` files show the Aiden Profiles page on a Samsung tablet.
+The isolated nightly used the bundled example profiles with both transports
+disabled. Export the same full screen at 320×200, 480×300, and 640×400.
+Keep personal profiles, identifiers, and live data out of the images.

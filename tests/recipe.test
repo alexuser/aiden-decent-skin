@@ -93,7 +93,7 @@ namespace eval ::recipe_fixture {
         set calls {}
     }
 }
-proc ::homedir {} {return $::recipe_fixture::root}
+proc ::data_directory {} {return $::recipe_fixture::root}
 proc ::settings_filename {} {return [file join $::recipe_fixture::root settings.tcl]}
 proc ::profile_vars {} {
     return {profile_title settings_profile_type profile_hide read_only read_only_backup \

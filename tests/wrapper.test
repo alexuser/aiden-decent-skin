@@ -1,122 +1,96 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Synthetic installed library only; no Tk, BLE, tablet, or private audit source.
+# Synthetic app installation. No Tk, BLE, tablet, or private dependency source.
 package require tcltest 2
-package require sha256
 namespace import ::tcltest::*
 
 namespace eval ::wrapper_fixture {
-    variable wrapper_dir [file normalize [file join [file dirname [info script]] ..]]
+    variable source_root [file normalize [file join [file dirname [info script]] ..]]
     variable root {}
+    variable app {}
+    variable skin {}
+    variable data {}
     variable probe {}
     variable serial 0
-    proc write {path text} {
+
+    proc write {path content} {
         file mkdir [file dirname $path]
         set fd [open $path wb]
-        puts -nonewline $fd $text
+        puts -nonewline $fd $content
         close $fd
     }
-    proc setup {} {
-        variable root; variable probe; variable serial; variable wrapper_dir
+    proc read_file {path} {
+        set fd [open $path rb]
+        set content [read $fd]
+        close $fd
+        return $content
+    }
+    proc file_snapshot {base {relative {}}} {
+        set result {}
+        set directory [file join $base $relative]
+        foreach path [lsort [glob -nocomplain -directory $directory *]] {
+            set name [file join $relative [file tail $path]]
+            if {[file isdirectory $path]} {
+                lappend result [list directory $name]
+                lappend result {*}[file_snapshot $base $name]
+            } else {
+                lappend result [list file $name [read_file $path]]
+            }
+        }
+        return $result
+    }
+    proc setup {{version 1.46.1.1}} {
+        variable source_root; variable root; variable app; variable skin
+        variable data; variable probe; variable serial
         incr serial
-        set root [makeDirectory "aiden wrapper [pid] $serial"]
+        set root [file join [::tcltest::temporaryDirectory] "wrapper-[pid]-$serial"]
         set app [file join $root {relocated app with spaces}]
         set skin [file join $app skins Aiden]
-        set dependency [file join $app skins DSx2]
+        set data [file join $root {separate user data}]
         file mkdir $skin
-        foreach filename {skin.tcl compat.tcl preflight.tcl} {
-            file copy [file join $wrapper_dir $filename] [file join $skin $filename]
+        foreach filename {skin.tcl compat.tcl preflight.tcl dependency-manifest.tcl} {
+            file copy [file join $source_root $filename] [file join $skin $filename]
         }
-        set code {
-set ::skin_version 3.30
-if {[file exists [skin_directory]/pages/cafe/graphs.tcl]} {
-    file delete -force [skin_directory]/pages/cafe/graphs.tcl
-}
-if {$::skin(colour_theme_folder) == "default"} {
-    set ::skin(colour_theme_folder) [skin_directory]/colour_themes
-}
-proc create_settings_dir {} {file mkdir [skin_directory]/settings}
-create_settings_dir
-proc skin_font {name} {return [skin_directory]/fonts/$name}
-proc check_app_extensions {} {
-    save_settings
-    file copy [skin_directory]/code/slow_scale_filtering [homedir]/plugins/slow_scale_filtering
-}
-proc skin_negative_scale_tare {} {scale_tare}
-::register_state_change_handler Sleep Idle skin_load_fav
-skin_negative_scale_tare
-if {0} {
-    if {[file exists "[skin_directory]/plugins/steam_elapsed_timer.tcl"] == 1} {
-        file rename -force [skin_directory]/plugins/steam_elapsed_timer.tcl [skin_directory]/plugins/steam_elapsed_timer.off
-    }
-}
-set ::skin_background_colour #ffffff
-lappend ::fixture_loads procs
-}
-        set persistence {
-proc skin_save {} {
-    set fd [open [skin_directory]/settings/persisted.txt w]
-    puts $fd $::settings(skin)
-    close $fd
-}
-proc skin_load {key} {lappend ::physical_calls [list favourite $key]}
-lappend ::fixture_loads persistence
-}
-        set home {
-if {$::android != 1} {
-    start_idle
-}
-skin_load $::skin(auto_load_fav)
-check_app_extensions
-lappend ::fixture_loads home
-}
-        set sources {code/procs_vars.tcl code/save_and_load.tcl pages/Damian/home.tcl}
-        set files [dict create skin.tcl {error {The dependency loader/hooks must not execute}} \
-            code/default_settings.txt {theme cafe colour_theme_folder default auto_load_fav fav1 workflow latte} \
-            code/procs_vars.tcl $code code/save_and_load.tcl $persistence \
-            pages/Damian/home.tcl $home fonts/Inter-Regular.ttf synthetic-font]
-        set hashes {}
-        dict for {relative content} $files {
-            write [file join $dependency $relative] $content
-            dict set hashes $relative [::sha2::sha256 -hex $content]
+        foreach module {bootstrap app core lifecycle modes recipe ui} {
+            write [file join $skin aiden $module.tcl] {# Synthetic runtime module.}
         }
-        set specification [dict create app_version 1.46.1.1 dsx2_version 3.30 sources $sources files $hashes]
-        write [file join $skin dependency-manifest.tcl] \
-            [list namespace eval ::aiden::distribution [list variable manifest $specification]]
-        write [file join $dependency Damian.start] {error {Foreign start hook executed}}
-        write [file join $dependency Damian.end] {error {Foreign end hook executed}}
-        write [file join $dependency settings skin_settings.txt] {heading private-dependency-preference auto_load_fav fav99}
-        write [file join $dependency pages cafe graphs.tcl] {protected-other-theme-file}
-        write [file join $dependency plugins steam_elapsed_timer.tcl] {protected-other-plugin-file}
-        write [file join $skin settings skin_settings.txt] {heading own-preference auto_load_fav fav5 auto_tare_negative_reading 1}
-        write [file join $app version.tcl] {package ifneeded de1app 1.46.1.1 {}}
+        foreach font {Inter-Regular.ttf Inter-SemiBold.ttf} {
+            write [file join $skin aiden ui-assets $font] synthetic-font
+        }
+        write [file join $skin aiden bootstrap.tcl] {
+lappend ::fixture_loads bootstrap
+set ::bootstrap_state_root [::aiden::distribution::state_root]
+}
         write [file join $app skins default standard_includes.tcl] {
 lappend ::fixture_loads native
 proc ::backup_settings {} {lappend ::navigation_calls backup}
 proc ::fill_skin_listbox {} {lappend ::navigation_calls skins}
+proc ::profile_vars {} {return {}}
+namespace eval ::de1::event::apply {proc after_flow_complete_is_pending {} {return 0}}
+proc ::page_change_due_to_de1_state_change {state} {lappend ::navigation_calls [list native_state $state]}
 }
-        write [file join $skin aiden bootstrap.tcl] {
-lappend ::fixture_loads bootstrap
-set ::standalone_seen $::aiden::standalone
-}
+        write [file join $app skins DSx2 skin.tcl] {error {Sibling skin was executed}}
+        write [file join $app skins DSx2 Damian.start] {error {Sibling start hook was executed}}
+        write [file join $app skins DSx2 Damian.end] {error {Sibling end hook was executed}}
+        write [file join $app skins DSx2 settings skin_settings.txt] {private-preference}
+        write [file join $app skins DSx2 plugins steam_elapsed_timer.tcl] {private-plugin}
         set probe [interp create]
         $probe eval [list set ::fixture_app $app]
+        $probe eval [list set ::fixture_data $data]
+        $probe eval [list package ifneeded de1app $version {}]
         $probe eval {
             package provide de1plus 1.0
-            package provide lambda 1.0
-            package ifneeded de1app 1.46.1.1 {}
-            set ::android 0
             set ::fixture_loads {}
             set ::physical_calls {}
             set ::navigation_calls {}
             array set ::settings {skin Aiden ghc_is_installed 7 enabled_plugins {DYE SDB} stress_test 0}
             proc ::homedir {} {return $::fixture_app}
+            proc ::data_directory {} {return $::fixture_data}
             proc ::skin_directory {} {return [file join $::fixture_app skins $::settings(skin)]}
             proc ::start_idle {} {lappend ::physical_calls start_idle}
             proc ::scale_tare {} {lappend ::physical_calls tare}
             proc ::save_settings {} {lappend ::physical_calls save_settings}
             proc ::reset_skin {} {lappend ::physical_calls destructive_reset}
             proc ::register_state_change_handler {args} {lappend ::physical_calls [list callback {*}$args]}
-            proc ::.can {args} {return}
             proc ::dui {args} {
                 if {[lrange $args 0 1] eq {page exists}} {return 0}
                 lappend ::navigation_calls $args
@@ -125,130 +99,143 @@ set ::standalone_seen $::aiden::standalone
         }
         return $skin
     }
+    proc setup_real {{native_off 0}} {
+        variable source_root; variable data; variable probe
+        set fixture_skin [setup]
+        foreach module {bootstrap app core lifecycle modes recipe ui} {
+            file copy -force [file join $source_root aiden $module.tcl] \
+                [file join $fixture_skin aiden $module.tcl]
+        }
+        file mkdir [file join $data profiles]
+        $probe eval [list set ::native_off $native_off]
+        $probe eval {namespace eval ::fixture {variable library_only 1}}
+        $probe eval [list source [file join $source_root aiden ui-fixture.tcl]]
+        $probe eval {
+            set ::fixture::pages {saver ghc_espresso ghc_steam ghc_flush ghc_hotwater}
+            switch -- $::native_off {
+                1 {
+                    dui page add off
+                    ::fixture::register off native_control
+                    dict set ::fixture::commands off,native_control {lappend ::navigation_calls native_control}
+                }
+                legacy {
+                    set ::fixture::pages {saver}
+                    foreach page {off espresso steam water hotwaterrinse ghc_espresso ghc_steam ghc_flush ghc_hotwater} {
+                        ::fixture::register $page native_control
+                    }
+                    dict set ::fixture::canvas_tags steamrinse 98765
+                }
+            }
+        }
+        return $fixture_skin
+    }
     proc cleanup {} {
-        variable probe; variable root
+        variable probe; variable root; variable app; variable skin; variable data
         if {$probe ne {}} {interp delete $probe; set probe {}}
-        if {$root ne {}} {removeDirectory $root; set root {}}
+        if {$root ne {}} {file delete -force $root; set root {}}
+        set app {}; set skin {}; set data {}
     }
     proc cli {path app_root} {
-        # Isolate the real CLI in a Tcl interpreter without Tk. Some managed
-        # macOS environments cannot create Tcl8.5 exec's stderr temporary file.
-        set cli_probe [interp create]
-        $cli_probe eval [list set argv [list $app_root]]
-        $cli_probe eval {
+        set child [interp create]
+        $child eval [list set argv [list $app_root]]
+        $child eval {
             set cli_output {}
             rename puts original_puts
             proc puts {args} {lappend ::cli_output [lindex $args end]}
             rename exit original_exit
             proc exit {code} {error "CLI exit $code"}
         }
-        set failed [catch {$cli_probe eval [list source $path]} problem options]
-        set output [$cli_probe eval {join $cli_output \n}]
-        interp delete $cli_probe
+        set failed [catch {$child eval [list source $path]} problem options]
+        set output [$child eval {join $cli_output \n}]
+        interp delete $child
         if {$failed} {return -options $options $problem}
         return $output
     }
 }
 
-test wrapper-source-1 {Compatibility source leaves native APIs, settings and hardware untouched} -setup {
+test wrapper-source-1 {Sourcing the compatibility layer changes no native state or files} -setup {
     set fixture_skin [::wrapper_fixture::setup]
 } -body {
     set p $::wrapper_fixture::probe
-    set before [$p eval {list [info body ::skin_directory] [lsort [array get ::settings]]}]
+    set before [::wrapper_fixture::file_snapshot $::wrapper_fixture::root]
+    set native_before [$p eval {list [info body ::skin_directory] [lsort [array get ::settings]]}]
     $p eval [list source [file join $fixture_skin compat.tcl]]
-    list [expr {$before eq [$p eval {list [info body ::skin_directory] [lsort [array get ::settings]]}]}] \
+    list [expr {$native_before eq [$p eval {list [info body ::skin_directory] [lsort [array get ::settings]]}]}] \
+        [expr {$before eq [::wrapper_fixture::file_snapshot $::wrapper_fixture::root]}] \
         [$p eval {list $::fixture_loads $::physical_calls $::navigation_calls}]
-} -cleanup {::wrapper_fixture::cleanup} -result {1 {{} {} {}}}
+} -cleanup {::wrapper_fixture::cleanup} -result {1 1 {{} {} {}}}
 
-test wrapper-load-1 {Relocated standalone load preserves selected identity and reports mounting until boot confirms} -setup {
-    set fixture_skin [::wrapper_fixture::setup]
-} -body {
-    set p $::wrapper_fixture::probe
-    $p eval [list source [file join $fixture_skin skin.tcl]]
-    set first [$p eval {dict get $::aiden::distribution::status status}]
-    $p eval {::aiden::distribution::boot_success}
-    $p eval [list ::aiden::distribution::load $fixture_skin]
-    list $first [$p eval {dict get $::aiden::distribution::status status}] \
-        [$p eval {list $::fixture_loads $::physical_calls $::settings(skin) $::settings(ghc_is_installed) $::settings(enabled_plugins) $::standalone_seen}]
-} -cleanup {::wrapper_fixture::cleanup} -result {mounting loaded {{native procs persistence home bootstrap} {} Aiden 7 {DYE SDB} 1}}
+test wrapper-load-1 {Two native versions load the same self-contained Aiden files without sibling evaluation} -body {
+    set observations {}
+    foreach version {1.46.1.1 1.47.0.0} {
+        set fixture_skin [::wrapper_fixture::setup $version]
+        set p $::wrapper_fixture::probe
+        set code_before [::wrapper_fixture::file_snapshot $fixture_skin]
+        set sibling [file join $::wrapper_fixture::app skins DSx2]
+        set sibling_before [::wrapper_fixture::file_snapshot $sibling]
+        $p eval [list source [file join $fixture_skin skin.tcl]]
+        set first [$p eval {dict get $::aiden::distribution::status status}]
+        $p eval {::aiden::distribution::boot_success}
+        $p eval [list ::aiden::distribution::load $fixture_skin]
+        lappend observations [list $first [$p eval {dict get $::aiden::distribution::status status}] \
+            [$p eval {list $::fixture_loads $::physical_calls $::settings(skin) $::settings(ghc_is_installed) $::settings(enabled_plugins)}] \
+            [expr {$code_before eq [::wrapper_fixture::file_snapshot $fixture_skin]}] \
+            [expr {$sibling_before eq [::wrapper_fixture::file_snapshot $sibling]}] \
+            [expr {[$p eval {set ::bootstrap_state_root}] eq [file join $::wrapper_fixture::data Aiden]}]]
+        ::wrapper_fixture::cleanup
+    }
+    set observations
+} -cleanup {::wrapper_fixture::cleanup} -result {{mounting loaded {{native bootstrap} {} Aiden 7 {DYE SDB}} 1 1 1} {mounting loaded {{native bootstrap} {} Aiden 7 {DYE SDB}} 1 1 1}}
 
-test wrapper-load-2 {Assets use installed DSx2 while runtime state stays with loaded Aiden during Styles preview} -setup {
+test wrapper-reject-1 {Missing local runtime file stops before state creation or native evaluation} -setup {
     set fixture_skin [::wrapper_fixture::setup]
-} -body {
-    set p $::wrapper_fixture::probe
-    set native_resolver [$p eval {info body ::skin_directory}]
-    $p eval [list source [file join $fixture_skin skin.tcl]]
-    $p eval {set ::settings(skin) Insight; skin_save}
-    set asset [$p eval {skin_font Inter-Regular.ttf}]
-    set fd [open [file join $fixture_skin settings persisted.txt] r]
-    set persisted [string trim [read $fd]]; close $fd
-    list [expr {$native_resolver eq [$p eval {info body ::skin_directory}]}] \
-        [expr {$asset eq [file join $fixture_skin .. DSx2 fonts Inter-Regular.ttf] || \
-            $asset eq [file normalize [file join $fixture_skin .. DSx2 fonts Inter-Regular.ttf]]}] \
-        [file exists [file join $fixture_skin .. DSx2 settings persisted.txt]] $persisted \
-        [$p eval {list $::skin(heading) $::skin(auto_load_fav) $::skin(auto_tare_negative_reading) $::physical_calls}]
-} -cleanup {::wrapper_fixture::cleanup} -result {1 1 0 Insight {own-preference none 0 {}}}
-
-test wrapper-load-3 {Loading cannot execute dependency hooks or delete/rename its theme and plugin files} -setup {
-    set fixture_skin [::wrapper_fixture::setup]
-} -body {
-    set p $::wrapper_fixture::probe
-    $p eval [list source [file join $fixture_skin skin.tcl]]
-    list [file exists [file join $fixture_skin .. DSx2 pages cafe graphs.tcl]] \
-        [file exists [file join $fixture_skin .. DSx2 plugins steam_elapsed_timer.tcl]] \
-        [file exists [file join $fixture_skin .. DSx2 plugins steam_elapsed_timer.off]] \
-        [$p eval {list $::physical_calls [dict get $::aiden::distribution::status status]}]
-} -cleanup {::wrapper_fixture::cleanup} -result {1 1 0 {{} mounting}}
-
-test wrapper-reject-1 {A changed dependency is rejected before any native/library evaluation or state creation} -setup {
-    set fixture_skin [::wrapper_fixture::setup]
-    file delete -force [file join $fixture_skin settings]
-    ::wrapper_fixture::write [file join $fixture_skin .. DSx2 code procs_vars.tcl] {start_idle; error malicious}
+    file delete [file join $fixture_skin aiden ui-assets Inter-Regular.ttf]
 } -body {
     set p $::wrapper_fixture::probe
     $p eval [list source [file join $fixture_skin compat.tcl]]
-    set refused [catch {$p eval [list ::aiden::distribution::load $fixture_skin]} error]
-    list $refused [string match {*procs_vars.tcl differs*} $error] \
-        [$p eval {list $::fixture_loads $::physical_calls $::settings(skin)}] \
-        [file exists [file join $fixture_skin settings]]
-} -cleanup {::wrapper_fixture::cleanup} -result {1 1 {{} {} Aiden} 0}
-
-test wrapper-reject-2 {Missing required font and unsupported native version block activation} -setup {
-    set fixture_skin [::wrapper_fixture::setup]
-    file delete [file join $fixture_skin .. DSx2 fonts Inter-Regular.ttf]
-} -body {
-    set p $::wrapper_fixture::probe
-    $p eval [list source [file join $fixture_skin compat.tcl]]
-    set missing [catch {$p eval [list ::aiden::distribution::load $fixture_skin]} first_error]
-    $p eval {package forget de1app; package ifneeded de1app 1.47.0.0 {}}
-    set unsupported [catch {$p eval [list ::aiden::distribution::load $fixture_skin]} second_error]
-    list $missing [string match {*missing fonts/Inter-Regular.ttf*} $first_error] \
-        $unsupported [string match {*installed version is 1.47.0.0*} $second_error] \
+    set refused [catch {$p eval [list ::aiden::distribution::load $fixture_skin]} problem]
+    list $refused [string match {*Inter-Regular.ttf*} $problem] \
+        [file exists [file join $::wrapper_fixture::data Aiden]] \
         [$p eval {list $::fixture_loads $::physical_calls}]
-} -cleanup {::wrapper_fixture::cleanup} -result {1 1 1 1 {{} {}}}
+} -cleanup {::wrapper_fixture::cleanup} -result {1 1 0 {{} {}}}
 
-test wrapper-recovery-1 {Entry catches dependency rejection and preserves GHC/plugins instead of native reset_skin} -setup {
+test wrapper-recovery-1 {Entry catches incomplete install and keeps settings and native controls} -setup {
     set fixture_skin [::wrapper_fixture::setup]
-    file delete [file join $fixture_skin .. DSx2 fonts Inter-Regular.ttf]
+    file delete [file join $fixture_skin aiden recipe.tcl]
 } -body {
     set p $::wrapper_fixture::probe
+    set before [::wrapper_fixture::file_snapshot $fixture_skin]
     set escaped [catch {$p eval [list source [file join $fixture_skin skin.tcl]]}]
+    set log [file join $::wrapper_fixture::data Aiden startup-error.txt]
     list $escaped [$p eval {dict get $::aiden::distribution::status status}] \
-        [$p eval {list $::physical_calls $::settings(skin) $::settings(ghc_is_installed) $::settings(enabled_plugins) $::fixture_loads}] \
-        [file exists [file join $fixture_skin startup-error.txt]]
-} -cleanup {::wrapper_fixture::cleanup} -result {0 blocked {{} Aiden 7 {DYE SDB} native} 1}
+        [$p eval {list $::fixture_loads $::physical_calls $::settings(skin) $::settings(ghc_is_installed) $::settings(enabled_plugins)}] \
+        [expr {[file isfile $log] && [string match {*recipe*} [::wrapper_fixture::read_file $log]]}] \
+        [expr {$before eq [::wrapper_fixture::file_snapshot $fixture_skin]}]
+} -cleanup {::wrapper_fixture::cleanup} -result {0 blocked {native {} Aiden 7 {DYE SDB}} 1 1}
 
-test wrapper-recovery-2 {A synchronous bootstrap failure uses recovery without re-sourcing native includes} -setup {
+test wrapper-recovery-2 {Bootstrap failure uses one native include and writes only to data} -setup {
     set fixture_skin [::wrapper_fixture::setup]
     ::wrapper_fixture::write [file join $fixture_skin aiden bootstrap.tcl] {error {Synthetic module failure}}
 } -body {
     set p $::wrapper_fixture::probe
+    set before [::wrapper_fixture::file_snapshot $fixture_skin]
     set escaped [catch {$p eval [list source [file join $fixture_skin skin.tcl]]}]
+    set recovery_colors [$p eval {
+        set fills {}
+        foreach call $::navigation_calls {
+            if {[lrange $call 0 2] ne {add dbutton aiden_dependency_error}} {continue}
+            set options [lrange $call 5 end]
+            dict set fills [dict get $options -label] [dict get $options -fill]
+        }
+        list [dict get $fills {Choose another skin}] [dict get $fills Stop]
+    }]
     list $escaped [$p eval {dict get $::aiden::distribution::status status}] \
-        [$p eval {list $::fixture_loads $::physical_calls $::settings(ghc_is_installed) $::settings(enabled_plugins)}]
-} -cleanup {::wrapper_fixture::cleanup} -result {0 blocked {{native procs persistence home} {} 7 {DYE SDB}}}
+        [$p eval {list $::fixture_loads $::physical_calls $::settings(ghc_is_installed) $::settings(enabled_plugins)}] \
+        [file isfile [file join $::wrapper_fixture::data Aiden startup-error.txt]] \
+        [expr {$before eq [::wrapper_fixture::file_snapshot $fixture_skin]}] $recovery_colors
+} -cleanup {::wrapper_fixture::cleanup} -result {0 blocked {native {} 7 {DYE SDB}} 1 1 {{#10382e} #9c302c}}
 
-test wrapper-recovery-3 {Async boot failure blocks status and a later stale success cannot promote it} -setup {
+test wrapper-recovery-3 {Late success cannot promote a failed mount} -setup {
     set fixture_skin [::wrapper_fixture::setup]
 } -body {
     set p $::wrapper_fixture::probe
@@ -256,27 +243,257 @@ test wrapper-recovery-3 {Async boot failure blocks status and a later stale succ
     $p eval {::aiden::distribution::boot_failure {Synthetic mount failure} [dict create -errorinfo {fixture mount failed}]}
     $p eval {::aiden::distribution::boot_success}
     list [$p eval {dict get $::aiden::distribution::status status}] \
-        [$p eval {list $::physical_calls $::settings(skin) $::settings(ghc_is_installed)}]
-} -cleanup {::wrapper_fixture::cleanup} -result {blocked {{} Aiden 7}}
+        [$p eval {list $::physical_calls $::settings(skin) $::settings(ghc_is_installed)}] \
+        [file isfile [file join $::wrapper_fixture::data Aiden startup-error.txt]]
+} -cleanup {::wrapper_fixture::cleanup} -result {blocked {{} Aiden 7} 1}
 
-test wrapper-preflight-1 {CLI runs without Tk and neither evaluates installed source nor creates/writes settings} -setup {
+test wrapper-preflight-1 {CLI checks local files without evaluating code or writing state} -setup {
     set fixture_skin [::wrapper_fixture::setup]
-    file delete -force [file join $fixture_skin settings]
 } -body {
-    set result [::wrapper_fixture::cli [file join $fixture_skin preflight.tcl] \
-        [file dirname [file dirname $fixture_skin]]]
-    list [string match {Aiden dependency preflight passed.*} $result] \
-        [file exists [file join $fixture_skin settings]] \
-        [file exists [file join $fixture_skin .. DSx2 pages cafe graphs.tcl]]
-} -cleanup {::wrapper_fixture::cleanup} -result {1 0 1}
+    set before [::wrapper_fixture::file_snapshot $::wrapper_fixture::root]
+    set result [::wrapper_fixture::cli [file join $fixture_skin preflight.tcl] $::wrapper_fixture::app]
+    list [string match {Aiden runtime files present.*} $result] \
+        [expr {$before eq [::wrapper_fixture::file_snapshot $::wrapper_fixture::root]}] \
+        [file exists [file join $::wrapper_fixture::data Aiden]]
+} -cleanup {::wrapper_fixture::cleanup} -result {1 1 0}
 
-testConstraint installedDependencyReference [expr {[info exists ::env(AIDEN_DISTRIBUTION_REFERENCE)] && \
-    [file isdirectory $::env(AIDEN_DISTRIBUTION_REFERENCE)]}]
-test wrapper-preflight-2 {Optional provided native reference passes the actual public dependency manifest} \
-        -constraints installedDependencyReference -body {
-    string match {Aiden dependency preflight passed.*} \
-        [::wrapper_fixture::cli [file join $::wrapper_fixture::wrapper_dir preflight.tcl] \
-            $::env(AIDEN_DISTRIBUTION_REFERENCE)]
-} -result 1
+test wrapper-preflight-2 {CLI rejects a missing local module and a missing native include} -setup {
+    set fixture_skin [::wrapper_fixture::setup]
+} -body {
+    file delete [file join $fixture_skin aiden lifecycle.tcl]
+    set missing_module [catch {::wrapper_fixture::cli [file join $fixture_skin preflight.tcl] $::wrapper_fixture::app} first]
+    ::wrapper_fixture::write [file join $fixture_skin aiden lifecycle.tcl] restored
+    file delete [file join $::wrapper_fixture::app skins default standard_includes.tcl]
+    set missing_native [catch {::wrapper_fixture::cli [file join $fixture_skin preflight.tcl] $::wrapper_fixture::app} second]
+    list $missing_module [string match {*lifecycle*} $first] $missing_native \
+        [string match {*standard_includes.tcl*} $second] \
+        [file exists [file join $::wrapper_fixture::data Aiden]]
+} -cleanup {::wrapper_fixture::cleanup} -result {1 1 1 1 0}
+
+# Use the real loader, bootstrap, and Aiden modules with the shared fake DUI API.
+# The native include remains synthetic, so this test cannot contact hardware.
+test wrapper-integration-1 {Real bootstrap keeps native off controls and an Aiden return} -body {
+    foreach native_off {0 1} {
+        set fixture_skin [::wrapper_fixture::setup_real $native_off]
+        set p $::wrapper_fixture::probe
+        set code_before [::wrapper_fixture::file_snapshot $fixture_skin]
+        set sibling [file join $::wrapper_fixture::app skins DSx2]
+        set sibling_before [::wrapper_fixture::file_snapshot $sibling]
+        $p eval [list source [file join $fixture_skin skin.tcl]]
+        if {[$p eval {dict get $::aiden::distribution::status status}] ne {mounting}} {
+            error "Loader did not mount before boot with native_off=$native_off"
+        }
+        if {[$p eval {list [llength [info commands ::aiden::app::boot]] \
+                [llength [info commands ::aiden::ui::mount]]}] ne {1 1}} {
+            error {Real bootstrap did not load the app and UI modules}
+        }
+        $p eval {::aiden::app::boot}
+        if {[$p eval {dict get $::aiden::distribution::status status}] ne {loaded}} {
+            error "Real boot failed: [$p eval {set ::aiden::distribution::problem}]"
+        }
+        if {![$p eval {set ::aiden::app::started}]} {error {Real app did not start}}
+        if {[$p eval {list $::physical_calls $::settings(ghc_is_installed) \
+                $::settings(enabled_plugins)}] ne {{} 7 {DYE SDB}}} {
+            error {Startup changed machine or native settings}
+        }
+        set off_adds [$p eval {set ::fixture::native_adds}]
+        set return_labels {}
+        foreach addition $off_adds {
+            if {[lindex $addition 0] ne {dbutton}} {continue}
+            set options [lrange $addition 4 end]
+            if {[dict get $options -command] eq {::aiden::app::action home}} {
+                lappend return_labels [dict get $options -label]
+            }
+        }
+        if {$return_labels ne {{Back to Aiden}}} {error {Return button label differs by off page}}
+        if {$native_off} {
+            if {[llength $off_adds] != 1 || \
+                    [lsearch -exact [lindex $off_adds 0] aiden_native_return] < 0} {
+                error {Existing native off page received extra controls}
+            }
+            if {![$p eval {dict exists $::fixture::commands off,native_control}]} {
+                error {Native off control was replaced}
+            }
+            $p eval {dui page load off; ::fixture::tap off aiden_native_return}
+            if {[$p eval {dui page current}] ne {aiden_home}} {
+                error "Return target did not reopen Aiden: [$p eval {set ::aiden::app::notice}]"
+            }
+        } elseif {[llength $off_adds] != 3 || \
+                [lsearch -exact [$p eval {set ::fixture::pages}] off] < 0} {
+            error {Fallback off page and its controls were not installed}
+        }
+        if {$code_before ne [::wrapper_fixture::file_snapshot $fixture_skin] || \
+                $sibling_before ne [::wrapper_fixture::file_snapshot $sibling]} {
+            error {Real boot changed code or sibling skin files}
+        }
+        ::wrapper_fixture::cleanup
+    }
+    set result ok
+} -cleanup {::wrapper_fixture::cleanup} -result ok
+
+test wrapper-visibility-1 {DUI navigation automatically pauses and resumes a single poll and transport observer set} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real]
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval {
+        set ::android 1
+        package provide de1_comms 1.1
+        package provide de1_bluetooth 1.1
+        foreach command {::userdata_append ::de1_comm ::de1_ble_handler} {
+            proc $command {args} {}
+        }
+        proc ::visibility_receipt {} {
+            set timers 0
+            foreach id [after info] {
+                if {[lindex [after info $id] 0] eq {::aiden::app::tick}} {incr timers}
+            }
+            set receipt [list $timers]
+            foreach command {::userdata_append ::de1_comm ::de1_ble_handler} {
+                lappend receipt [llength [trace info execution $command]]
+            }
+            return $receipt
+        }
+    }
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    $p eval {
+        update idletasks
+        set receipt [list [dui page current] [::visibility_receipt]]
+        foreach native_page {off ghc_espresso espresso} {
+            dui page load $native_page
+            update idletasks
+            lappend receipt [dui page current] [::visibility_receipt]
+            dui page show aiden_home
+            update idletasks
+            lappend receipt [dui page current] [::visibility_receipt]
+        }
+        set receipt
+    }
+} -cleanup {::wrapper_fixture::cleanup} -result {aiden_home {1 1 1 1} off {0 0 0 0} aiden_home {1 1 1 1} ghc_espresso {0 0 0 0} aiden_home {1 1 1 1} espresso {0 0 0 0} aiden_home {1 1 1 1}}
+
+test wrapper-legacy-pages-1 {Loader and GHC overlays preserve native pages without DUI background markers} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real legacy]
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    $p eval {
+        update idletasks
+        set overwritten {}
+        foreach page {off espresso steam water hotwaterrinse steamrinse ghc_espresso ghc_steam ghc_flush ghc_hotwater} {
+            if {[dui page exists $page]} {lappend overwritten $page}
+        }
+        set overlays {}
+        foreach page {ghc_espresso ghc_steam ghc_flush ghc_hotwater} {
+            if {[dict exists $::fixture::commands $page,aiden_pending_stop_hit]} {lappend overlays $page}
+        }
+        dui page load off
+        set returned [::fixture::tap off aiden_native_return]
+        list [dict get $::aiden::distribution::status status] $overwritten $overlays \
+            [llength $::fixture::native_adds] [llength [dui page items espresso]] \
+            $returned [dui page current] $::physical_calls
+    }
+} -cleanup {::wrapper_fixture::cleanup} -result {loaded {} {ghc_espresso ghc_steam ghc_flush ghc_hotwater} 1 1 1 aiden_home {}}
+
+test wrapper-recovery-broken-core-1 {A syntax error in core leaves recovery navigation and native warnings available} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real]
+    ::wrapper_fixture::write [file join $fixture_skin aiden core.tcl] "proc ::broken \{\n"
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    $p eval {
+        update idletasks
+        set recovery_page [dui page current]
+        set warnings 0
+        if {[llength [info commands ::skins_page_change_due_to_de1_state_change]]} {
+            ::skins_page_change_due_to_de1_state_change WaterLevels
+            set warnings [expr {{native_state WaterLevels} in $::navigation_calls}]
+        }
+        set chose 0
+        dict for {key command} $::fixture::commands {
+            if {$command eq {::aiden::distribution::choose_skin}} {
+                lassign [split $key ,] page tag
+                if {$page eq {aiden_dependency_error}} {set chose [::fixture::tap $page $tag]}
+            }
+        }
+        list [dict get $::aiden::distribution::status status] $recovery_page \
+            [expr {[info exists ::nextpage(machine:off)] && $::nextpage(machine:off) eq {aiden_dependency_error}}] \
+            $warnings $chose [dui page current] $::physical_calls
+    }
+} -cleanup {::wrapper_fixture::cleanup} -result {blocked aiden_dependency_error 1 1 1 tabletstyles {}}
+
+test wrapper-recovery-missing-native-api-1 {A missing native finalization query blocks startup and names the API in the log} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real]
+    ::wrapper_fixture::write [file join $::wrapper_fixture::app skins default standard_includes.tcl] {
+        lappend ::fixture_loads native
+    }
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    set observations [$p eval {
+        update idletasks
+        list [dict get $::aiden::distribution::status status] [dui page current] $::physical_calls
+    }]
+    set log_file [file join $::wrapper_fixture::data Aiden startup-error.txt]
+    lappend observations [string match {*::de1::event::apply::after_flow_complete_is_pending*} \
+        [::wrapper_fixture::read_file $log_file]]
+} -cleanup {::wrapper_fixture::cleanup} -result {blocked aiden_dependency_error {} 1}
+
+test wrapper-recovery-missing-profiles-1 {A missing native profiles folder does not ask users to move private recipe state} -setup {
+    set fixture_skin [::wrapper_fixture::setup_real]
+    file delete [file join $::wrapper_fixture::data profiles]
+    set state_file [file join $::wrapper_fixture::data Aiden recipe-state.tcl]
+    set saved_state {version 1 favorites gentle recent {} working {}}
+    ::wrapper_fixture::write $state_file $saved_state
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval [list source [file join $fixture_skin skin.tcl]]
+    set observations [$p eval {
+        update idletasks
+        set message [join $::fixture::recovery_text { }]
+        list [dict get $::aiden::distribution::status status] [dui page current] \
+            [string match {*profile directory*} $::aiden::distribution::problem] \
+            [string match {*recipe-state.tcl*} $message] [string match {*Move that file*} $message] $::physical_calls
+    }]
+    lappend observations [expr {[::wrapper_fixture::read_file $state_file] eq $saved_state}]
+} -cleanup {::wrapper_fixture::cleanup} -result {blocked aiden_dependency_error 1 0 0 {} 1}
+
+test wrapper-recovery-no-data-1 {Recovery makes no log promise when data storage is unavailable} -setup {
+    set fixture_skin [::wrapper_fixture::setup]
+    file delete [file join $fixture_skin aiden recipe.tcl]
+} -body {
+    set p $::wrapper_fixture::probe
+    $p eval {rename ::data_directory {}}
+    set escaped [catch {$p eval [list source [file join $fixture_skin skin.tcl]]}]
+    set calls [$p eval {set ::navigation_calls}]
+    list $escaped [$p eval {dict get $::aiden::distribution::status status}] \
+        [expr {![string match {*startup log*} $calls]}] \
+        [file exists [file join $::wrapper_fixture::data Aiden startup-error.txt]] \
+        [$p eval {list $::physical_calls $::settings(ghc_is_installed) $::settings(enabled_plugins)}]
+} -cleanup {::wrapper_fixture::cleanup} -result {0 blocked 1 0 {{} 7 {DYE SDB}}}
+
+test wrapper-recovery-state-1 {Damaged Aiden state is preserved with backup guidance} -body {
+    foreach name {recipe-state.tcl workflow-state.tcl} {
+        set fixture_skin [::wrapper_fixture::setup_real]
+        set state_file [file join $::wrapper_fixture::data Aiden $name]
+        ::wrapper_fixture::write $state_file {not-a-dictionary}
+        set p $::wrapper_fixture::probe
+        $p eval [list source [file join $fixture_skin skin.tcl]]
+        $p eval {::aiden::app::boot}
+        if {[$p eval {dict get $::aiden::distribution::status status}] ne {blocked}} {
+            error "Damaged $name did not open recovery"
+        }
+        set message [$p eval {join $::fixture::recovery_text { }}]
+        foreach expected [list $state_file {back up} {Move that file} {preferences will reset}] {
+            if {[string first $expected $message] < 0} {
+                error "Recovery did not explain $expected"
+            }
+        }
+        if {[::wrapper_fixture::read_file $state_file] ne {not-a-dictionary}} {
+            error "Recovery changed damaged $name"
+        }
+        if {[$p eval {set ::physical_calls}] ne {}} {error {Recovery sent a machine command}}
+        ::wrapper_fixture::cleanup
+    }
+    set result ok
+} -cleanup {::wrapper_fixture::cleanup} -result ok
 
 cleanupTests

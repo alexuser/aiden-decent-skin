@@ -1,4 +1,4 @@
-Aiden 0.1.0-alpha.1
+Aiden 0.1.0-alpha.2 candidate
 Copyright (c) 2026 Aiden contributors.
 
 The new Aiden runtime, synthetic tests, build scripts and project-owned icons
@@ -27,12 +27,13 @@ Phosphor Icons, regular SVGs and recolored/resized PNG derivatives
 The font and Phosphor licenses remain separate from Aiden's code license.
 Retain their complete notices when redistributing those assets.
 
-External installed dependencies, not distributed here
+External native dependency and historical skin dependency, not distributed here
   de1app: https://github.com/decentespresso/de1app (root LICENSE: GNU GPL v3).
-  DSx2: https://github.com/decentespresso/DSx2,
+  DSx2 was an external dependency of the historical alpha.1 preview:
+    https://github.com/decentespresso/DSx2,
     fork of https://github.com/Damian-AU/DSx2.
     No explicit root license was located in the inspected upstream/fork.
-    DSx2 is an installed prerequisite; none of its code or skin assets is bundled.
+    Alpha.2 does not require or bundle DSx2 code or skin assets.
   DUI/Tcl/Tk, native plugins and native font/symbol providers, including any
     FontAwesome fallback, are supplied by the installed application.
 

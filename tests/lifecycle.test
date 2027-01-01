@@ -46,6 +46,19 @@ test source-1 {Sourcing the lifecycle needs no Tk and dispatches nothing} -body 
     list [package provide Tk] $::lifecycle_fixture::hardware_calls
 } -result {{} {}}
 
+test history-window-1 {Bound the session graph cache without changing the latest result} -body {
+    ::lifecycle_fixture::ready espresso
+    for {set i 1} {$i <= 23} {incr i} {
+        set op [list operation_id espresso:$i]
+        ::lifecycle_fixture::active $op
+        ::lifecycle_fixture::finalized [concat $op [list result_id espresso:$i]]
+        ::aiden::lifecycle::continue
+        ::aiden::lifecycle::ingest [::lifecycle_fixture::snapshot]
+    }
+    set shots [::aiden::lifecycle::history]
+    list [llength $shots] [dict get [lindex $shots 0] native_result_id] [dict get [lindex $shots end] native_result_id] [dict size [::lifecycle_fixture::value history_status]]
+} -result {20 espresso:23 espresso:4 20}
+
 test reset-1 {Unverified initial state never invents zero telemetry or readiness} -body {
     set p [::aiden::lifecycle::reset]
     list [dict get $p phase] [dict get $p primary_action] [dict get $p primary_enabled] \
@@ -305,6 +318,14 @@ test scale-5 {NaN, infinite and malformed sensor fields remain unavailable} -set
     list [dict get $p weight] [dict get $p temperature] [dict get $p elapsed]
 } -result {{} {} {}}
 
+test stop-immediate-1 {A deliberate cancellation must work before Start is acknowledged} -setup {
+    ::lifecycle_fixture::ready
+} -body {
+    set start [::aiden::lifecycle::request start]
+    set stop [::aiden::lifecycle::request stop]
+    list [dict get $start accepted] [dict get $stop accepted] $::lifecycle_fixture::hardware_calls
+} -result {1 1 {}}
+
 test stop-1 {Repeated Stop taps produce one intent and no queued replay} -setup {
     ::lifecycle_fixture::ready
     ::lifecycle_fixture::active
@@ -375,6 +396,22 @@ test connection-3 {An unknown connected physical state cannot turn into Ready or
     list [dict get $p phase] [dict get $p primary_action] [dict get $p can_select_mode] \
         [dict get [::aiden::lifecycle::request start] accepted]
 } -result {unknown-or-blocked stop 0 0}
+
+test connection-stop-warning-1 {Connection loss warns of physical Stop without blocking a new Stop after reconnection} -setup {
+    ::lifecycle_fixture::ready
+    ::lifecycle_fixture::active
+} -body {
+    set lost [::lifecycle_fixture::active {connected 0}]
+    set attempted [::aiden::lifecycle::request stop]
+    set refused [::lifecycle_fixture::active {connected 0 request_action stop request_outcome rejected}]
+    set recovered [::lifecycle_fixture::active]
+    set retry [::aiden::lifecycle::request stop]
+    set idle [::lifecycle_fixture::ready]
+    list [dict get $lost stop_warning] [dict get $lost primary_enabled] [dict get $attempted accepted] \
+        [dict get $refused stop_warning] [dict get $recovered stop_warning] [dict get $retry accepted] \
+        [dict get $idle stop_warning] $::lifecycle_fixture::hardware_calls
+} -result [list {Connection lost. Press Stop on the machine now.} 1 1 \
+    {Connection lost. Press Stop on the machine now.} {} 1 {} {}]
 
 test ordering-1 {Lower native event sequences cannot roll a live operation back to idle} -setup {
     ::lifecycle_fixture::ready
